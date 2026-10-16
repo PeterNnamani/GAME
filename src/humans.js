@@ -40,26 +40,52 @@ function markHead(m) {
   return m;
 }
 
-export function createHuman(kind = 'operative', salt = 0) {
+function hexColor(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const s = value.trim().replace('#', '');
+    if (/^[0-9a-fA-F]{6}$/.test(s)) return Number.parseInt(s, 16);
+  }
+  return fallback;
+}
+
+export function createHuman(kind = 'operative', salt = 0, gunKind = null, look = null) {
   const R = realism();
   const g = new THREE.Group();
-  const skinHex = SKIN[Math.abs(salt) % SKIN.length];
+  const skinHex = hexColor(look?.skin, SKIN[Math.abs(salt) % SKIN.length]);
   const skin = R.skin(skinHex);
-  const hairCol = R.cloth(HAIR[Math.abs(salt + 2) % HAIR.length], 0.85);
-  const pantsHex = kind === 'gang' ? 0x141414 : kind === 'civilian' ? 0x2c3138 : 0x1c241c;
+  const hairCol = R.cloth(hexColor(look?.hair, HAIR[Math.abs(salt + 2) % HAIR.length]), 0.85);
+  const pantsHex = hexColor(
+    look?.pants,
+    kind === 'gang' ? 0x141414 : kind === 'civilian' ? 0x2c3138 : 0x1c241c,
+  );
   const pantsCol = R.cloth(pantsHex, 0.92);
-  const shirtHex =
+  const shirtHex = hexColor(
+    look?.torso,
     kind === 'gang' ? 0x6e1c1c :
     kind === 'operative' ? 0x24362c :
     kind === 'hostile' ? 0x3a2c24 :
-    SHIRTS[Math.abs(salt) % SHIRTS.length];
+    SHIRTS[Math.abs(salt) % SHIRTS.length],
+  );
   const shirt = R.cloth(shirtHex, 0.86);
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.55, metalness: 0.15 });
+  const shoeMat = new THREE.MeshStandardMaterial({
+    color: hexColor(look?.shoes, 0x121212),
+    roughness: 0.55,
+    metalness: 0.15,
+  });
   const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.35 });
   const pupil = new THREE.MeshStandardMaterial({ color: 0x140c08, roughness: 0.3 });
   const dark = R.gunBlack;
-  const gold = new THREE.MeshStandardMaterial({ color: 0xd6b25e, roughness: 0.3, metalness: 0.85 });
-  const vestMat = new THREE.MeshStandardMaterial({ color: 0x1a1e1a, roughness: 0.7, metalness: 0.2 });
+  const gold = new THREE.MeshStandardMaterial({
+    color: hexColor(look?.accent, 0xd6b25e),
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+  const vestMat = new THREE.MeshStandardMaterial({
+    color: hexColor(look?.vest, 0x1a1e1a),
+    roughness: 0.7,
+    metalness: 0.2,
+  });
 
   const legL = new THREE.Group();
   legL.position.set(-0.1, 0.95, 0);
@@ -115,7 +141,7 @@ export function createHuman(kind = 'operative', salt = 0) {
     const plate = mesh(geo.plate, dark, 0, 1.32, -0.1);
     const pouchL = mesh(geo.pouch, dark, -0.14, 1.12, -0.08);
     const pouchR = mesh(geo.pouch, dark, 0.14, 1.12, -0.08);
-    const gun = createWorldGun('rifle');
+    const gun = createWorldGun(gunKind || 'rifle');
     gun.position.set(0.22, 1.15, -0.22);
     gun.rotation.set(0.15, 0.35, 0.1);
     gun.scale.setScalar(0.95);
@@ -125,7 +151,7 @@ export function createHuman(kind = 'operative', salt = 0) {
     hood.scale.set(1.08, 0.68, 1.08);
     const chain = mesh(geo.chain, gold, 0, 1.32, -0.12);
     chain.rotation.x = Math.PI / 2;
-    const gun = createWorldGun(Math.abs(salt) % 2 === 0 ? 'smg' : 'pistol');
+    const gun = createWorldGun(gunKind || (Math.abs(salt) % 2 === 0 ? 'smg' : 'pistol'));
     gun.position.set(0.2, 1.12, -0.2);
     gun.rotation.set(0.2, 0.4, 0.15);
     g.add(hood, chain, gun);

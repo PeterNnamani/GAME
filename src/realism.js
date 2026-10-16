@@ -232,7 +232,11 @@ export function createWorldGun(kind = 'rifle') {
     return m;
   };
 
-  if (kind === 'pistol') {
+  if (kind === 'knife') {
+    add(new THREE.BoxGeometry(0.02, 0.04, 0.28), R.chrome, 0, 0.02, -0.08);
+    add(new THREE.BoxGeometry(0.035, 0.06, 0.08), R.gunBlack, 0, 0.0, 0.1);
+    add(new THREE.BoxGeometry(0.05, 0.02, 0.04), R.gunTan, 0, 0.0, 0.04);
+  } else if (kind === 'pistol') {
     add(new THREE.BoxGeometry(0.04, 0.09, 0.18), R.gunBlack, 0, 0.02, -0.04);
     add(new THREE.BoxGeometry(0.032, 0.035, 0.14), R.gunBlack, 0, 0.055, -0.14);
     add(new THREE.BoxGeometry(0.05, 0.11, 0.055), R.gunPoly, 0, -0.05, 0.02);
@@ -291,7 +295,12 @@ export function buildDetailedViewmodel(kind) {
 
   let muzzleZ = -0.9;
 
-  if (kind === 'pistol') {
+  if (kind === 'knife') {
+    box(R.chrome, 0.025, 0.05, 0.32, 0.12, -0.12, -0.42);
+    box(R.gunBlack, 0.04, 0.07, 0.1, 0.12, -0.14, -0.22);
+    box(R.gunTan, 0.055, 0.025, 0.05, 0.12, -0.14, -0.28);
+    muzzleZ = -0.62;
+  } else if (kind === 'pistol') {
     box(R.gunBlack, 0.07, 0.12, 0.22, 0.02, -0.08, -0.3);
     box(R.gunBlack, 0.05, 0.045, 0.18, 0.02, -0.02, -0.46);
     box(R.gunPoly, 0.08, 0.18, 0.09, 0.02, -0.22, -0.22);
@@ -363,8 +372,12 @@ export function buildDetailedViewmodel(kind) {
   });
   flashSprite.layers.set(1);
 
-  const hip = new THREE.Vector3(kind === 'pistol' ? 0.34 : 0.28, -0.27, kind === 'pistol' ? -0.38 : -0.46);
-  const ads = new THREE.Vector3(0, -0.2, kind === 'pistol' ? -0.3 : -0.34);
+  const hip = new THREE.Vector3(
+    kind === 'knife' ? 0.3 : kind === 'pistol' ? 0.34 : 0.28,
+    kind === 'knife' ? -0.22 : -0.27,
+    kind === 'knife' ? -0.34 : kind === 'pistol' ? -0.38 : -0.46,
+  );
+  const ads = new THREE.Vector3(0, kind === 'knife' ? -0.16 : -0.2, kind === 'pistol' || kind === 'knife' ? -0.3 : -0.34);
   g.position.copy(hip);
   return { group: g, muzzle, hip, ads, flash: 0, flashSprite };
 }

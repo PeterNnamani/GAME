@@ -106,9 +106,10 @@ function buildOperator(colors, weaponId = 'carbine') {
 
   // --- Weapon in right hand ---
   const gunKind =
-    weaponId === 'pistol' ? 'pistol' :
+    weaponId === 'knife' ? 'knife' :
+    weaponId === 'pistol' || weaponId === 'deagle' ? 'pistol' :
     weaponId === 'smg' ? 'smg' :
-    weaponId === 'dmr' ? 'dmr' :
+    weaponId === 'dmr' || weaponId === 'kar98' ? 'dmr' :
     weaponId === 'lmg' ? 'lmg' : 'rifle';
   const gun = createWorldGun(gunKind);
   gun.position.set(0.02, -0.55, -0.22);
@@ -235,11 +236,15 @@ export function createLobbyShowcase(canvas) {
     ring.material.emissive.set(colors.accent);
   }
 
+  let autoSpin = true;
+  let spinHold = 0;
+
   function tick() {
     if (!running) return;
     raf = requestAnimationFrame(tick);
     t += 0.016;
-    yaw += 0.0045;
+    if (spinHold > 0) spinHold -= 0.016;
+    if (autoSpin && spinHold <= 0) yaw += 0.0045;
     if (operator) {
       operator.rotation.y = yaw;
       const ud = operator.userData;
@@ -269,5 +274,15 @@ export function createLobbyShowcase(canvas) {
   const ro = new ResizeObserver(() => resize());
   ro.observe(canvas);
 
-  return { setLook, start, stop, resize };
+  function nudgeYaw(delta) {
+    yaw += delta;
+    spinHold = 2.5;
+    if (operator) operator.rotation.y = yaw;
+  }
+
+  function setAutoSpin(on) {
+    autoSpin = !!on;
+  }
+
+  return { setLook, start, stop, resize, nudgeYaw, setAutoSpin };
 }

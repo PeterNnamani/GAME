@@ -1,17 +1,23 @@
 import { STREET_JOBS } from './definitions.js';
+import { OPERATIONS, operationAsJob } from './operations.js';
 
 export const MissionPhase = {
   IDLE: 'idle',
+  NOTICE: 'notice',
   RINGING: 'ringing',
+  DIALOGUE: 'dialogue',
   BRIEFING: 'briefing',
   ACTIVE: 'active',
-  RESULTS: 'results',
+  DEBRIEF: 'debrief',
+  /** @deprecated alias for DEBRIEF */
+  RESULTS: 'debrief',
 };
 
 const RING_TIMEOUT = 14;
 const COOLDOWN_AFTER_JOB = 14;
 const COOLDOWN_AFTER_DECLINE = 7;
 const COOLDOWN_START = 6;
+const NOTICE_HOLD = 2.4;
 
 function cloneJob(def) {
   return {
@@ -20,17 +26,41 @@ function cloneJob(def) {
     optional: (def.optional || []).map((o) => ({ ...o, done: false })),
     rewards: { ...(def.rewards || {}) },
     squad: (def.squad || []).map((p) => ({ ...p })),
+    cluePoints: (def.cluePoints || []).map((c) => ({ ...c, found: false })),
+    suspect: def.suspect
+      ? {
+          ...def.suspect,
+          decoys: (def.suspect.decoys || []).map((d) => ({ ...d })),
+          identified: false,
+          detained: false,
+        }
+      : null,
+    cluesFound: 0,
+    cluesNeed: (def.cluePoints || []).length || 0,
+    evidence: [],
+    districtDelta: def.districtDelta || null,
+    mandatory: !!def.mandatory,
+    deferrable: def.deferrable !== false && !def.mandatory,
     done: false,
     visited: false,
     tracked: [],
+    holdT: 0,
   };
 }
 
+/** Default street pool + playable operations that have a full job shape. */
+export function defaultMissionPool() {
+  const ops = OPERATIONS.filter((o) => o.status === 'playable' && o.kind)
+    .map(operationAsJob)
+    .filter(Boolean);
+  return [...STREET_JOBS, ...ops];
+}
+
 /**
- * Reusable street-mission state machine.
- * Prevents duplicate activation and invalid transitions.
+ * Reusable street / operations mission state machine.
+ * IDLE → NOTICE → RINGING → DIALOGUE → BRIEFING → ACTIVE → DEBRIEF
  */
-export function createMissionController(jobs = STREET_JOBS) {
+export function createMissionController(jobs = defaultMissionPool()) {
   let phase = MissionPhase.IDLE;
   let call = null;
   let job = null;
@@ -38,8 +68,10 @@ export function createMissionController(jobs = STREET_JOBS) {
   let callIndex = 0;
   let cooldownT = COOLDOWN_START;
   let ringT = 0;
+  let noticeT = 0;
   let jobsDone = 0;
   let lastNotice = null;
+  let pendingForced = null;
 
   function emit(type, payload = {}) {
     return { type, phase, ...payload };
@@ -50,6 +82,16 @@ export function createMissionController(jobs = STREET_JOBS) {
     ringT = 0;
   }
 
+  function nextDef() {
+    if (pendingForced) {
+      const forced = pendingForced;
+      pendingForced = null;
+      return forced;
+    }
+    if (!jobs.length) return null;
+    return jobs[callIndex % jobs.length];
+  }
+
   return {
     reset(initialCooldown = COOLDOWN_START) {
       phase = MissionPhase.IDLE;
@@ -58,8 +100,19 @@ export function createMissionController(jobs = STREET_JOBS) {
       results = null;
       callIndex = 0;
       cooldownT = initialCooldown;
+      noticeT = 0;
       jobsDone = 0;
       lastNotice = null;
+      pendingForced = null;
+    },
+
+    /** Queue a specific operation / job to ring next (Operations panel deploy). */
+    queueJob(def, { immediate = false } = {}) {
+      if (!def) return;
+      pendingForced = { ...def };
+      if (immediate && phase === MissionPhase.IDLE && !job) {
+        cooldownT = Math.min(cooldownT, 0.8);
+      }
     },
 
     getPhase() {
@@ -83,14 +136,18 @@ export function createMissionController(jobs = STREET_JOBS) {
     },
 
     isUiBlocking() {
-      return phase === MissionPhase.BRIEFING || phase === MissionPhase.RESULTS;
+      return (
+        phase === MissionPhase.DIALOGUE ||
+        phase === MissionPhase.BRIEFING ||
+        phase === MissionPhase.DEBRIEF
+      );
     },
 
     isRinging() {
       return phase === MissionPhase.RINGING;
     },
 
-    /** Advance idle cooldown / ring timeout. Returns event or null. */
+    /** Advance idle cooldown / notice / ring timeout. Returns event or null. */
     tick(dt) {
       if (phase === MissionPhase.IDLE) {
         if (job || call || results) return null;
@@ -98,14 +155,33 @@ export function createMissionController(jobs = STREET_JOBS) {
         cooldownT -= dt;
         if (prev > 3.2 && cooldownT <= 3.2 && !lastNotice) {
           lastNotice = 'contact';
+          phase = MissionPhase.NOTICE;
+          noticeT = NOTICE_HOLD;
           return emit('notice', {
-            title: 'New contact',
-            body: 'A job is about to come through. Stay ready.',
+            title: 'NEW INTELLIGENCE AVAILABLE',
+            body: 'A contact is about to come through. Stay ready.',
           });
         }
         if (cooldownT <= 0) {
-          if (!jobs.length) return null;
-          const def = jobs[callIndex % jobs.length];
+          const def = nextDef();
+          if (!def) return null;
+          call = { ...def };
+          phase = MissionPhase.RINGING;
+          ringT = RING_TIMEOUT;
+          lastNotice = null;
+          return emit('ring', { call });
+        }
+        return null;
+      }
+      if (phase === MissionPhase.NOTICE) {
+        noticeT -= dt;
+        if (noticeT <= 0) {
+          const def = nextDef();
+          if (!def) {
+            phase = MissionPhase.IDLE;
+            cooldownT = COOLDOWN_AFTER_DECLINE;
+            return null;
+          }
           call = { ...def };
           phase = MissionPhase.RINGING;
           ringT = RING_TIMEOUT;
@@ -116,7 +192,17 @@ export function createMissionController(jobs = STREET_JOBS) {
       }
       if (phase === MissionPhase.RINGING) {
         ringT -= dt;
-        if (ringT <= 0) return this.declineRing('timeout');
+        if (ringT <= 0) {
+          if (call?.mandatory) {
+            // Mandatory calls re-queue quickly rather than vanishing forever.
+            clearCall();
+            phase = MissionPhase.IDLE;
+            cooldownT = 4;
+            lastNotice = null;
+            return emit('declined', { reason: 'timeout', call: null, mandatory: true });
+          }
+          return this.declineRing('timeout');
+        }
       }
       return null;
     },
@@ -127,16 +213,29 @@ export function createMissionController(jobs = STREET_JOBS) {
       return null;
     },
 
-    /** Accept incoming call → briefing (does not activate mission). */
+    /** Accept incoming call → dialogue (does not activate mission). */
     acceptRing() {
       if (phase !== MissionPhase.RINGING || !call) return null;
-      phase = MissionPhase.BRIEFING;
+      phase = MissionPhase.DIALOGUE;
       ringT = 0;
+      return emit('dialogue', { call });
+    },
+
+    /** Continue from dialogue → mission briefing card. */
+    continueDialogue() {
+      if (phase !== MissionPhase.DIALOGUE || !call) return null;
+      phase = MissionPhase.BRIEFING;
       return emit('briefing', { call });
     },
 
     declineRing(reason = 'declined') {
-      if (phase !== MissionPhase.RINGING) return null;
+      if (phase !== MissionPhase.RINGING && phase !== MissionPhase.DIALOGUE) return null;
+      if (call?.mandatory && reason === 'declined') {
+        return emit('notice', {
+          title: 'PRIORITY LINE',
+          body: 'This call is campaign-critical. Decline is unavailable.',
+        });
+      }
       const was = call;
       clearCall();
       phase = MissionPhase.IDLE;
@@ -159,6 +258,12 @@ export function createMissionController(jobs = STREET_JOBS) {
     /** Not Now from briefing. */
     deferMission() {
       if (phase !== MissionPhase.BRIEFING || !call) return null;
+      if (call.mandatory || call.deferrable === false) {
+        return emit('notice', {
+          title: 'PRIORITY ASSIGNMENT',
+          body: 'This assignment cannot be deferred.',
+        });
+      }
       const was = call;
       clearCall();
       phase = MissionPhase.IDLE;
@@ -169,9 +274,9 @@ export function createMissionController(jobs = STREET_JOBS) {
     },
 
     /**
-     * Complete active job → results (does not end the streets session).
+     * Complete active job → debrief.
      * @param {string} message
-     * @param {{ objectivesDone?: string[] }} [extra]
+     * @param {{ objectivesDone?: string[], evidence?: string[], outcome?: string, districtDelta?: object }} [extra]
      */
     completeJob(message, extra = {}) {
       if (phase !== MissionPhase.ACTIVE || !job || job.done) return null;
@@ -186,7 +291,7 @@ export function createMissionController(jobs = STREET_JOBS) {
         id: finished.id,
         name: finished.name,
         type: finished.type,
-        outcome: 'success',
+        outcome: extra.outcome || 'success',
         message,
         location: finished.location,
         difficulty: finished.difficulty,
@@ -197,18 +302,54 @@ export function createMissionController(jobs = STREET_JOBS) {
         })),
         optional: (finished.optional || []).map((o) => ({ text: o.text, done: !!o.done })),
         rewards: { ...finished.rewards },
+        evidence: extra.evidence || finished.evidence || [],
+        districtDelta: extra.districtDelta || finished.districtDelta || null,
         performance: {
           kind: finished.kind,
           visited: !!finished.visited,
+          cluesFound: finished.cluesFound || 0,
         },
       };
       job = null;
-      phase = MissionPhase.RESULTS;
+      phase = MissionPhase.DEBRIEF;
+      return emit('results', { results, job: finished });
+    },
+
+    /** Fail active job → debrief with failure outcome. */
+    failJob(message, extra = {}) {
+      if (phase !== MissionPhase.ACTIVE || !job || job.done) return null;
+      job.done = true;
+      const finished = job;
+      results = {
+        id: finished.id,
+        name: finished.name,
+        type: finished.type,
+        outcome: 'fail',
+        message,
+        location: finished.location,
+        difficulty: finished.difficulty,
+        objectives: finished.objectives.map((o) => ({
+          text: o.text,
+          done: !!o.done,
+          required: o.required !== false,
+        })),
+        optional: (finished.optional || []).map((o) => ({ text: o.text, done: !!o.done })),
+        rewards: { xp: Math.floor((finished.rewards?.xp || 0) * 0.15), cash: 0, cp: 0 },
+        evidence: extra.evidence || [],
+        districtDelta: extra.districtDelta || { security: -1 },
+        performance: {
+          kind: finished.kind,
+          visited: !!finished.visited,
+          cluesFound: finished.cluesFound || 0,
+        },
+      };
+      job = null;
+      phase = MissionPhase.DEBRIEF;
       return emit('results', { results, job: finished });
     },
 
     dismissResults() {
-      if (phase !== MissionPhase.RESULTS) return null;
+      if (phase !== MissionPhase.DEBRIEF) return null;
       const was = results;
       results = null;
       phase = MissionPhase.IDLE;
@@ -225,12 +366,40 @@ export function createMissionController(jobs = STREET_JOBS) {
       if (job) job.tracked = ids;
     },
 
+    markObjective(id) {
+      if (!job) return;
+      const o = job.objectives.find((x) => x.id === id);
+      if (o) o.done = true;
+    },
+
+    addEvidence(label) {
+      if (!job) return;
+      if (!job.evidence) job.evidence = [];
+      if (!job.evidence.includes(label)) job.evidence.push(label);
+    },
+
+    findClue(clueId) {
+      if (!job?.cluePoints) return false;
+      const c = job.cluePoints.find((x) => x.id === clueId);
+      if (!c || c.found) return false;
+      c.found = true;
+      job.cluesFound = (job.cluesFound || 0) + 1;
+      this.addEvidence(c.label || clueId);
+      this.markObjective('search');
+      if (job.cluesNeed && job.cluesFound >= Math.min(2, job.cluesNeed)) {
+        this.markObjective('identify');
+        if (job.suspect) job.suspect.identified = true;
+      }
+      return true;
+    },
+
     snapshot() {
       return {
         phase,
         jobsDone,
         cooldownT,
         ringT,
+        noticeT,
         call: call
           ? {
               id: call.id,
@@ -245,6 +414,8 @@ export function createMissionController(jobs = STREET_JOBS) {
               objectives: call.objectives,
               optional: call.optional,
               rewards: call.rewards,
+              mandatory: !!call.mandatory,
+              deferrable: call.deferrable !== false,
               ringT,
             }
           : null,
@@ -260,6 +431,15 @@ export function createMissionController(jobs = STREET_JOBS) {
               done: job.done,
               visited: job.visited,
               tracked: [...(job.tracked || [])],
+              cluesFound: job.cluesFound || 0,
+              cluesNeed: job.cluesNeed || 0,
+              suspect: job.suspect
+                ? {
+                    identified: !!job.suspect.identified,
+                    detained: !!job.suspect.detained,
+                    name: job.suspect.name,
+                  }
+                : null,
             }
           : null,
         results,

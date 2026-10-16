@@ -409,6 +409,37 @@ export function buildCity() {
   sign(-46, 16, 'BUSH LINE', -Math.PI / 2);
   sign(0, -40, 'DOCK YARD', Math.PI);
   sign(20, 8, 'PLAZA', -Math.PI / 4);
+  sign(-22, 8, 'OLD QUARTER', 0);
+
+  // Old Quarter — first playable district detail + enterable apartment shell (Suspect Arrest slice)
+  const oldQuarterBlocks = [
+    [-30, 18, 8, 7, 3, 'brick'],
+    [-14, 20, 7, 6, 2, 'plaster'],
+    [-26, 6, 6, 6, 2, 'brick'],
+    [-12, 6, 7, 5, 3, 'plaster'],
+  ];
+  for (const [x, z, w, d, floors, style] of oldQuarterBlocks) {
+    addBuilding(addBox, shoot, group, colliders, x, z, w, d, floors, mats, R, style);
+  }
+  // Enterable court apartment: walls with a doorway gap on +Z (player walks in)
+  const ix = -22;
+  const iz = 14;
+  const ih = 2.8;
+  addBox(ix - 4.2, ih / 2, iz, 0.35, ih, 8.4, mats.wallDark); // west
+  addBox(ix + 4.2, ih / 2, iz, 0.35, ih, 8.4, mats.wallDark); // east
+  addBox(ix, ih / 2, iz - 4.0, 8.4, ih, 0.35, mats.wallDark); // north
+  addBox(ix - 2.6, ih / 2, iz + 4.0, 3.0, ih, 0.35, mats.wallDark); // south left
+  addBox(ix + 2.6, ih / 2, iz + 4.0, 3.0, ih, 0.35, mats.wallDark); // south right (door gap ~2.4m)
+  addBox(ix, ih + 0.12, iz, 8.6, 0.24, 8.6, mats.concrete, false); // ceiling
+  plane(ix, iz, 8.2, 8.2, R.wood, 0.04); // interior floor
+  addBox(ix - 2.2, 0.7, iz - 1.5, 1.4, 1.4, 0.7, mats.crate, false);
+  addBox(ix + 2.0, 0.55, iz + 1.2, 1.1, 1.1, 1.8, mats.metal, false);
+  const roomLight = new THREE.PointLight(0xffd9a8, 4.5, 14, 2);
+  roomLight.position.set(ix, 2.4, iz);
+  group.add(roomLight);
+  // Clue props for Suspect Arrest (visual anchors; engine uses operation coords)
+  addBox(-28, 0.9, 10, 0.08, 1.6, 1.1, R.emissive(0xd6b25e, 0.35), false);
+  addBox(-18, 0.35, 18, 0.7, 0.35, 0.5, mats.crate, false);
 
   // Pedestrian civilians standing around landmarks
   const civSpots = [
@@ -483,7 +514,7 @@ export function buildCity() {
     interact: [],
     routes: [CITY_LAYOUT.ring],
     roads: [CITY_LAYOUT.ring],
-    mapName: 'UNDERWORLD',
+    mapName: 'Old Quarter · Meridian Metro',
     worldSize: 74,
     dispose() {
       disposeGroup(group);

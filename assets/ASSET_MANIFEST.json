@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "notes": "Honest inventory. Procedural Three.js meshes are integrated; licensed game-ready imports are not yet present.",
+  "assets": [
+    {
+      "id": "lobby-backdrop",
+      "category": "ui",
+      "path": "public/lobby.jpg",
+      "source": "project local",
+      "licence": "unverified — treat as project-owned placeholder until cleared",
+      "dependencies": [],
+      "importStatus": "present",
+      "integrationStatus": "integrated"
+    },
+    {
+      "id": "poster",
+      "category": "ui",
+      "path": "public/poster.jpg",
+      "source": "project local",
+      "licence": "unverified — treat as project-owned placeholder until cleared",
+      "dependencies": [],
+      "importStatus": "present",
+      "integrationStatus": "integrated"
+    },
+    {
+      "id": "bg-theme",
+      "category": "audio",
+      "path": "public/audio/gmaesound.mp3",
+      "source": "project local",
+      "licence": "unverified — treat as project-owned placeholder until cleared",
+      "dependencies": [],
+      "importStatus": "present",
+      "integrationStatus": "integrated"
+    },
+    {
+      "id": "player-human",
+      "category": "character",
+      "path": "src/humans.js (procedural)",
+      "source": "procedural Three.js geometry",
+      "licence": "original code",
+      "dependencies": ["src/realism.js"],
+      "importStatus": "n/a — procedural",
+      "integrationStatus": "integrated — Milestone 1 uses procedural rig; replace with licensed GLTF when available"
+    },
+    {
+      "id": "traffic-vehicles",
+      "category": "vehicle",
+      "path": "src/city.js createTrafficCar (procedural)",
+      "source": "procedural Three.js geometry",
+      "licence": "original code",
+      "dependencies": ["src/realism.js", "src/humans.js"],
+      "importStatus": "n/a — procedural",
+      "integrationStatus": "integrated — drivable with enter/exit, steering, brake, reverse"
+    },
+    {
+      "id": "city-district",
+      "category": "environment",
+      "path": "src/city.js buildCity (procedural)",
+      "source": "procedural Three.js city kit",
+      "licence": "original code",
+      "dependencies": ["src/world.js"],
+      "importStatus": "n/a — procedural",
+      "integrationStatus": "integrated — compact district with collision"
+    },
+    {
+      "id": "character-gltf",
+      "category": "character",
+      "path": "public/models/characters/ (missing)",
+      "source": "required: licensed game-ready humanoid with animations",
+      "licence": "TBD — import only CC0 / purchased / explicitly licensed assets",
+      "dependencies": ["GLTFLoader", "compatible mixamo-style or custom rig"],
+      "importStatus": "missing",
+      "integrationStatus": "not started — place .glb under public/models/characters/ then wire humans.js"
+    },
+    {
+      "id": "vehicle-gltf",
+      "category": "vehicle",
+      "path": "public/models/vehicles/ (missing)",
+      "source": "required: licensed game-ready car with wheels",
+      "licence": "TBD",
+      "dependencies": ["GLTFLoader"],
+      "importStatus": "missing",
+      "integrationStatus": "not started — procedural car remains the playable vehicle"
+    },
+    {
+      "id": "phone-ringtone",
+      "category": "audio",
+      "path": "src/audio.js ringPulse (procedural synth)",
+      "source": "Web Audio API synthesis",
+      "licence": "original code",
+      "dependencies": [],
+      "importStatus": "n/a — procedural",
+      "integrationStatus": "integrated"
+    }
+  ]
+}

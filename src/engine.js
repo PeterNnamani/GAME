@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { buildRange, buildYard } from './world.js';
 import { buildCity, createTrafficCar, CITY_LAYOUT } from './city.js';
 import { createHuman, attachHands } from './humans.js';
-import { buildDetailedViewmodel } from './realism.js';
-import { DEATH_TIPS } from './catalog.js';
-import { STREET_JOBS } from './missions/definitions.js';
-import { createMissionController, MissionPhase } from './missions/missionController.js';
+import { buildDetailedViewmodel, createWorldGun } from './realism.js';
+import { DEATH_TIPS, WEAPONS, LETHALS } from './catalog.js';
+import { createMissionController, MissionPhase, defaultMissionPool } from './missions/missionController.js';
+import { getOperation, operationAsJob } from './missions/operations.js';
 import {
   RANKED,
   usesYardFlags,
@@ -121,7 +121,7 @@ export function createEngine(canvas) {
   playerBody.userData.actorId = 'player';
   actors.add(playerBody);
 
-  const playerHuman = createHuman('operative', 7);
+  let playerHuman = createHuman('operative', 7);
   playerHuman.group.userData.actorId = 'player';
   playerHuman.group.traverse((o) => {
     if (o.isMesh) o.userData.actorId = 'player';
@@ -135,6 +135,32 @@ export function createEngine(canvas) {
     armL: playerHuman.armL,
     armR: playerHuman.armR,
   };
+
+  function bindPlayerRig(human) {
+    playerRig.group = human.group;
+    playerRig.legL = human.legL;
+    playerRig.legR = human.legR;
+    playerRig.armL = human.armL;
+    playerRig.armR = human.armR;
+  }
+
+  function rebuildPlayerLook(look, gunKind = 'rifle') {
+    if (playerHuman?.group) {
+      actors.remove(playerHuman.group);
+      playerHuman.group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose?.();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) m?.dispose?.();
+      });
+    }
+    playerHuman = createHuman('operative', 7, gunKind, look || null);
+    playerHuman.group.userData.actorId = 'player';
+    playerHuman.group.traverse((o) => {
+      if (o.isMesh) o.userData.actorId = 'player';
+    });
+    actors.add(playerHuman.group);
+    bindPlayerRig(playerHuman);
+  }
 
   const bodyGeo = {
     head: new THREE.BoxGeometry(0.28, 0.28, 0.28),
@@ -154,10 +180,13 @@ export function createEngine(canvas) {
   const enemyHelm = new THREE.MeshStandardMaterial({ color: 0xd26548, roughness: 0.45, metalness: 0.2 });
 
   const viewmodels = {};
-  ['carbine', 'smg', 'dmr', 'lmg', 'pistol'].forEach((kind) => {
+  ['carbine', 'smg', 'dmr', 'lmg', 'pistol', 'knife'].forEach((kind) => {
     viewmodels[kind] = buildViewmodel(kind);
     camera.add(viewmodels[kind].group);
   });
+  const START_BOMBS = 3;
+  const MIN_MATCH_SEC = 3 * 60;
+  const STREETS_MINUTES = 30;
 
   const raycaster = new THREE.Raycaster();
   const _o = new THREE.Vector3();
@@ -191,12 +220,15 @@ export function createEngine(canvas) {
   let cars = [];
   let driving = null;
   let jackTarget = null;
-  const missions = createMissionController(STREET_JOBS);
+  const missions = createMissionController(defaultMissionPool());
+  let interactPrompt = '';
+  let pendingOpId = null;
   let carsJacked = 0;
   let flee = [];
   let objectives = [];
   let perk = { sprint: 1, reload: 1, flinch: 1, scavenger: false };
   let lethal = 'frag';
+  let tactical = 'smoke';
   let settings = { sens: 0.0034, fov: 95, invert: false };
   let events = [];
   let bots = [];
@@ -217,7 +249,52 @@ export function createEngine(canvas) {
   let flyT = 0;
   let simT = 0;
   let primed = false;
+  let groundGuns = [];
+  let gunPickupTarget = null;
   const usedSpawns = [];
+
+  function viewmodelKey(id) {
+    if (!id) return 'carbine';
+    if (viewmodels[id]) return id;
+    const map = {
+      ak47: 'carbine',
+      scar: 'carbine',
+      kar98: 'dmr',
+      rpg: 'lmg',
+      deagle: 'pistol',
+      carbine: 'carbine',
+      smg: 'smg',
+      dmr: 'dmr',
+      lmg: 'lmg',
+      pistol: 'pistol',
+      knife: 'knife',
+    };
+    return map[id] || (WEAPONS[id]?.melee ? 'knife' : WEAPONS[id]?.slot === 'secondary' ? 'pistol' : 'carbine');
+  }
+
+  function worldGunKind(id) {
+    const key = viewmodelKey(id);
+    if (key === 'carbine') return 'rifle';
+    if (key === 'knife') return 'knife';
+    return key || 'rifle';
+  }
+
+  function pickBotWeapon(look, index) {
+    if (look === 'gang') return index % 2 === 0 ? WEAPONS.smg : WEAPONS.pistol;
+    const pool = [WEAPONS.carbine, WEAPONS.carbine, WEAPONS.smg, WEAPONS.dmr, WEAPONS.lmg, WEAPONS.carbine];
+    return pool[index % pool.length];
+  }
+
+  function makeWeaponState(def, mag, reserve) {
+    return {
+      def,
+      mag: mag == null ? def.mag : Math.max(0, Math.floor(mag)),
+      reserve: reserve == null ? def.reserve : Math.max(0, Math.floor(reserve)),
+      cd: 0,
+      reloading: false,
+      reloadT: 0,
+    };
+  }
 
   const grenadeGeo = new THREE.SphereGeometry(0.09, 8, 8);
   const grenadeMat = new THREE.MeshStandardMaterial({ color: 0x2c331c, roughness: 0.55, metalness: 0.25 });
@@ -235,6 +312,7 @@ export function createEngine(canvas) {
     slideDir: new THREE.Vector3(0, 0, -1),
     onGround: true,
     hp: 100,
+    armor: 100,
     down: false,
     respawnIn: 0,
     invuln: 0,
@@ -243,6 +321,7 @@ export function createEngine(canvas) {
     slot: 0,
     weapons: [],
     frags: 1,
+    tacs: 1,
     streak: 0,
     streakMax: 0,
     airArmed: false,
@@ -408,6 +487,12 @@ export function createEngine(canvas) {
     miniBake = c;
   }
 
+  function clearGroundGuns() {
+    for (const g of groundGuns) scene.remove(g.mesh);
+    groundGuns = [];
+    gunPickupTarget = null;
+  }
+
   function clearBots() {
     for (const b of bots) {
       b.hpFill.material.dispose();
@@ -415,10 +500,15 @@ export function createEngine(canvas) {
       actors.remove(b.group);
     }
     bots = [];
+    clearGroundGuns();
   }
 
-  function makeSoldier(team, look, salt) {
-    const human = createHuman(look || (team === 'ally' ? 'operative' : 'hostile'), salt ?? (team === 'ally' ? 1 : 4));
+  function makeSoldier(team, look, salt, weaponId) {
+    const human = createHuman(
+      look || (team === 'ally' ? 'operative' : 'hostile'),
+      salt ?? (team === 'ally' ? 1 : 4),
+      worldGunKind(weaponId),
+    );
     const bill = new THREE.Group();
     bill.position.y = 2.05;
     const hpBg = new THREE.Mesh(bodyGeo.hpBg, new THREE.MeshBasicMaterial({ color: 0x2a1212 }));
@@ -460,7 +550,8 @@ export function createEngine(canvas) {
 
   function spawnBot(team, index, look, name) {
     const spot = takeSpawn(team);
-    const parts = makeSoldier(team, look, index + (look === 'gang' ? 3 : 0));
+    const weapon = pickBotWeapon(look, index);
+    const parts = makeSoldier(team, look, index + (look === 'gang' ? 3 : 0), weapon.id);
     const id = nextId++;
     tagActor(parts.group, id);
     const names = look === 'gang' ? GANG_NAMES : team === 'ally' ? ALLY_NAMES : ENEMY_NAMES;
@@ -468,6 +559,7 @@ export function createEngine(canvas) {
       id,
       name: name || (names[index % names.length] + (index >= names.length ? ` ${index}` : '')),
       team,
+      weapon,
       hp: 100,
       alive: true,
       x: spot.x,
@@ -798,7 +890,7 @@ export function createEngine(canvas) {
     if (spec.player) {
       player.shots += 1;
       muzzleLight.intensity = 5;
-      const vm = viewmodels[gun()?.def.id];
+      const vm = viewmodels[viewmodelKey(gun()?.def.id)];
       if (vm) vm.flash = 0.05;
     }
   }
@@ -849,6 +941,82 @@ export function createEngine(canvas) {
     if (bot.hp <= 0) eliminate(bot, spec, head);
   }
 
+  function dropWeaponAt(x, z, state) {
+    if (!state?.def) return;
+    const mesh = createWorldGun(worldGunKind(state.def.id));
+    mesh.position.set(x, 0.32, z);
+    mesh.rotation.set(0.35, Math.random() * Math.PI * 2, 0.55);
+    mesh.scale.setScalar(1.15);
+    scene.add(mesh);
+    groundGuns.push({
+      x,
+      z,
+      def: state.def,
+      mag: state.mag,
+      reserve: state.reserve,
+      life: 48,
+      bob: Math.random() * 6,
+      mesh,
+    });
+  }
+
+  function updateGroundGuns(dt) {
+    gunPickupTarget = null;
+    let best = 2.35;
+    for (let i = groundGuns.length - 1; i >= 0; i--) {
+      const g = groundGuns[i];
+      g.life -= dt;
+      g.bob += dt * 2.4;
+      g.mesh.position.y = 0.28 + Math.sin(g.bob) * 0.07;
+      g.mesh.rotation.y += dt * 0.9;
+      if (g.life <= 0) {
+        scene.remove(g.mesh);
+        groundGuns.splice(i, 1);
+        continue;
+      }
+      if (player.down || driving || phase !== 'live') continue;
+      const d = Math.hypot(g.x - player.pos.x, g.z - player.pos.z);
+      if (d < best) {
+        best = d;
+        gunPickupTarget = g;
+      }
+    }
+  }
+
+  function pickupGroundGun(g) {
+    if (!g || player.down || phase !== 'live') return;
+    const owned = player.weapons.find((w) => w.def.id === g.def.id);
+    if (owned) {
+      owned.reserve = Math.min(owned.def.reserve, owned.reserve + g.mag + Math.floor(g.reserve * 0.5));
+      scene.remove(g.mesh);
+      groundGuns = groundGuns.filter((item) => item !== g);
+      gunPickupTarget = null;
+      announce(`AMMO · ${g.def.name}`);
+      sfx('hit');
+      return;
+    }
+    const incoming = makeWeaponState(g.def, g.mag, g.reserve);
+    if (player.weapons.length < 2) {
+      player.weapons.push(incoming);
+      player.slot = player.weapons.length - 1;
+    } else {
+      const slot = player.slot;
+      const old = player.weapons[slot];
+      if (old) {
+        const fx = Math.sin(player.yaw) * 0.9;
+        const fz = Math.cos(player.yaw) * 0.9;
+        dropWeaponAt(player.pos.x + fx, player.pos.z + fz, old);
+      }
+      player.weapons[slot] = incoming;
+    }
+    scene.remove(g.mesh);
+    groundGuns = groundGuns.filter((item) => item !== g);
+    gunPickupTarget = null;
+    announce(g.def.name);
+    toast(`${g.def.name} equipped. 1 / 2 switch. Walk over a drop and press F.`);
+    sfx('reload');
+  }
+
   function eliminate(bot, spec, head) {
     if (!bot.alive) return;
     bot.alive = false;
@@ -856,6 +1024,13 @@ export function createEngine(canvas) {
     bot.deaths += 1;
     bot.group.visible = false;
     bot.focus = null;
+    if (bot.weapon) {
+      dropWeaponAt(bot.x, bot.z, {
+        def: bot.weapon,
+        mag: Math.max(1, Math.ceil(bot.weapon.mag * (0.35 + Math.random() * 0.45))),
+        reserve: Math.ceil(bot.weapon.reserve * (0.25 + Math.random() * 0.25)),
+      });
+    }
     if (botRespawnOn) bot.respawnIn = 4.4;
     const killerTeam = spec.team;
     if (isCombatScoreMode(mode)) {
@@ -865,6 +1040,12 @@ export function createEngine(canvas) {
     if (spec.player) {
       player.elims += 1;
       player.streak += 1;
+      if (mode === 'streets' && bot.role === 'suspect') {
+        handleMissionEvent(missions.failJob('SUSPECT KILLED — ARREST FAILED', {
+          evidence: ['Lethal force unauthorized'],
+          districtDelta: { security: -2, influence: 'cartel' },
+        }));
+      }
       if (mode === 'pursuit' && round) {
         round.wanted = Math.min(100, (round.wanted || 0) + 14);
         announce(`WANTED ${Math.round(round.wanted)}`);
@@ -885,11 +1066,11 @@ export function createEngine(canvas) {
         announce('UAV ONLINE');
         sfx('uav');
         toast('Hostiles are marked for 18 seconds. So are you, if you keep firing from the same tile.');
-      } else if (player.streak === 5) {
+      } else       if (player.streak === 5) {
         player.weapons.forEach((w) => { w.reserve = w.def.reserve; });
-        if (lethal === 'frag') player.frags = Math.max(player.frags, 1);
+        player.frags = Math.max(player.frags, START_BOMBS);
         announce('SUPPLY DROP');
-        toast('Reserves refilled. Reload off the angle, then retake it.');
+        toast('Reserves and bombs refilled. Reload off the angle, then retake it.');
       } else if (player.streak === 7) {
         player.airArmed = true;
         announce('AIRSTRIKE READY — X');
@@ -909,7 +1090,13 @@ export function createEngine(canvas) {
 
   function hurtPlayer(amount, fromX, fromZ, weapon, name) {
     if (player.down || player.invuln > 0 || phase !== 'live' || ended) return;
-    player.hp -= amount;
+    let dmg = amount;
+    if (player.armor > 0) {
+      const absorbed = Math.min(player.armor, dmg * 0.65);
+      player.armor = Math.max(0, player.armor - absorbed);
+      dmg -= absorbed * 0.55;
+    }
+    player.hp -= dmg;
     player.regen = 4.3;
     player.hurt = 0.45;
     player.kick += amount * 0.0015 * (perk.flinch || 1);
@@ -954,6 +1141,7 @@ export function createEngine(canvas) {
     player.pos.set(spot.x, 0, spot.z);
     player.vel.set(0, 0, 0);
     player.hp = 100;
+    player.armor = 100;
     player.down = false;
     player.invuln = 1.7;
     player.death = null;
@@ -968,7 +1156,8 @@ export function createEngine(canvas) {
       w.reloading = false;
       w.cd = 0.2;
     });
-    if (lethal === 'frag') player.frags = 1;
+    player.frags = LETHALS[lethal]?.count || START_BOMBS;
+    player.tacs = LETHALS[tactical]?.count || 1;
     spec = null;
   }
 
@@ -1040,15 +1229,31 @@ export function createEngine(canvas) {
     }
   }
 
-  function throwFrag() {
+  function throwNade(slot = 'lethal') {
     if (phase !== 'live' || player.down) return;
-    if (lethal !== 'frag' || player.frags <= 0) {
-      toast('No training frag on this loadout.');
-      return;
+    const id = slot === 'tactical' ? tactical : lethal;
+    const def = LETHALS[id] || LETHALS.frag;
+    const kind = def.kind === 'tactical' || id === 'smoke' ? 'smoke' : 'frag';
+    if (slot === 'tactical') {
+      if ((player.tacs || 0) <= 0) {
+        toast('No tactical gear left this life.');
+        return;
+      }
+      player.tacs -= 1;
+    } else {
+      if (player.frags <= 0) {
+        toast('No bombs left. Respawn restocks three.');
+        return;
+      }
+      player.frags -= 1;
     }
-    player.frags -= 1;
     const dir = camDir(new THREE.Vector3());
-    const mesh = new THREE.Mesh(grenadeGeo, grenadeMat);
+    const mesh = new THREE.Mesh(
+      grenadeGeo,
+      kind === 'smoke'
+        ? new THREE.MeshStandardMaterial({ color: 0xc8c8c8, roughness: 0.65, metalness: 0.1 })
+        : grenadeMat,
+    );
     fx.add(mesh);
     grenades.push({
       x: player.pos.x + dir.x * 0.5,
@@ -1057,10 +1262,15 @@ export function createEngine(canvas) {
       vx: dir.x * 13.5,
       vy: dir.y * 13.5 + 3.2,
       vz: dir.z * 13.5,
-      life: 2.15,
+      life: kind === 'smoke' ? 1.6 : 2.15,
+      kind,
       mesh,
     });
     sfx('reload');
+  }
+
+  function throwFrag() {
+    throwNade('lethal');
   }
 
   function callAir() {
@@ -1077,11 +1287,16 @@ export function createEngine(canvas) {
   }
 
   function tryInteract() {
+    if (gunPickupTarget) {
+      pickupGroundGun(gunPickupTarget);
+      return;
+    }
     if (mode === 'streets') {
       if (driving) {
         exitCar();
         return;
       }
+      if (tryStreetInteract()) return;
       if (jackTarget) {
         jack(jackTarget);
         return;
@@ -1098,7 +1313,7 @@ export function createEngine(canvas) {
 
   function startReload() {
     const w = gun();
-    if (!w || w.reloading || player.down || phase !== 'live') return;
+    if (!w || w.def.melee || w.reloading || player.down || phase !== 'live') return;
     if (w.mag >= w.def.mag || w.reserve <= 0) return;
     w.reloading = true;
     w.reloadT = w.def.reload * (perk.reload || 1);
@@ -1109,15 +1324,34 @@ export function createEngine(canvas) {
     const w = gun();
     if (!w || player.down || phase !== 'live' || ended || paused) return;
     if (w.reloading) return;
+    if (w.cd > 0) return;
+    if (!w.def.auto && semiLatch) return;
+    semiLatch = true;
+    w.cd = 60 / w.def.rpm;
+    if (w.def.melee) {
+      const dir = camDir(new THREE.Vector3());
+      const eyeY = player.pos.y + player.height - 0.2;
+      discharge(player.pos.x, eyeY, player.pos.z, dir.x, dir.y, dir.z, {
+        player: true,
+        team: 'ally',
+        name: 'CADET-1',
+        weapon: w.def.name,
+        damage: w.def.damage,
+        range: w.def.range,
+        headshots: true,
+        headMul: w.def.head,
+        color: 0xe8e8e8,
+        ignoreId: 'player',
+      });
+      player.kick += 0.012;
+      sfx('hit');
+      return;
+    }
     if (w.mag <= 0) {
       sfx('dry');
       startReload();
       return;
     }
-    if (w.cd > 0) return;
-    if (!w.def.auto && semiLatch) return;
-    semiLatch = true;
-    w.cd = 60 / w.def.rpm;
     w.mag -= 1;
     const spreadBase = THREE.MathUtils.lerp(w.def.spread, w.def.adsSpread, player.ads);
     const speed = Math.hypot(player.vel.x, player.vel.z);
@@ -1151,6 +1385,7 @@ export function createEngine(canvas) {
   function fireBot(bot) {
     const aim = aimOf(bot.focus);
     if (!aim) return;
+    const w = bot.weapon || WEAPONS.carbine;
     const fx = -Math.sin(bot.yaw);
     const fz = -Math.cos(bot.yaw);
     const ox = bot.x + fx * 0.65;
@@ -1167,21 +1402,22 @@ export function createEngine(canvas) {
     dx += (Math.random() - 0.5) * s;
     dy += (Math.random() - 0.5) * s;
     dz += (Math.random() - 0.5) * s;
+    const dmgScale = bot.team === 'ally' ? 0.32 : 0.38;
     discharge(ox, oy, oz, dx, dy, dz, {
       player: false,
       team: bot.team,
       bot,
       name: bot.name,
-      weapon: 'MK4',
-      damage: bot.team === 'ally' ? 8 : 10,
-      range: 34,
+      weapon: w.name,
+      damage: Math.max(7, Math.round(w.damage * dmgScale)),
+      range: w.range,
       headshots: false,
       color: bot.team === 'ally' ? 0x9ec2ff : 0xff7a55,
       ignoreId: bot.id,
     });
     bot.ping = 1.15;
     noise(bot.x, bot.z, 14);
-    if (Math.hypot(bot.x - player.pos.x, bot.z - player.pos.z) < 32) sfx('shot', 'carbine');
+    if (Math.hypot(bot.x - player.pos.x, bot.z - player.pos.z) < 32) sfx('shot', w.id);
   }
 
   function updateBot(bot, dt) {
@@ -1488,20 +1724,26 @@ export function createEngine(canvas) {
 
   function driveCar(dt) {
     const car = driving;
+    const profile = garageVehicle.handlingProfile || null;
     const handling = (garageVehicle.handling || 80) / 88;
-    const top = 14 + ((garageVehicle.speed || 90) / 96) * 10;
+    const top = profile?.maxSpeed ?? (14 + ((garageVehicle.speed || 90) / 96) * 10);
     let throttle = 0;
     if (keys.KeyW) throttle += 1;
     if (keys.KeyS) throttle -= 0.62;
     const steer = (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0);
     const handbrake = !!(keys.Space || keys.ShiftLeft || keys.ShiftRight);
     const dir = car.speed < -0.4 ? -1 : 1;
-    const steerGain = (1.05 + Math.min(14, Math.abs(car.speed)) * 0.08) * handling * (handbrake ? 1.55 : 1);
+    const turnBase = profile?.turnRate ?? 1.05;
+    const steerGain = (turnBase + Math.min(14, Math.abs(car.speed)) * 0.08) * handling * (handbrake ? 1.55 : 1);
     car.yaw += steer * dir * steerGain * dt;
-    const accel = 18 + handling * 4;
+    const accel = (profile?.accel ?? 18) + handling * 4;
     car.speed += throttle * accel * dt;
-    if (handbrake) car.speed *= Math.max(0, 1 - dt * 3.4);
-    else if (!throttle) car.speed *= Math.max(0, 1 - dt * 1.55);
+    const brakeMul = profile?.brake ? profile.brake / 14 : 1;
+    const dragMul = profile?.drag ?? 1.55;
+    const hbGrip = profile?.handbrakeGrip ?? 3.4;
+    if (handbrake) car.speed *= Math.max(0, 1 - dt * hbGrip);
+    else if (!throttle) car.speed *= Math.max(0, 1 - dt * dragMul);
+    else if (throttle < 0) car.speed *= Math.max(0, 1 - dt * 0.4 * brakeMul);
     car.speed = Math.max(-6.5, Math.min(top, car.speed));
     const fx = -Math.sin(car.yaw);
     const fz = -Math.cos(car.yaw);
@@ -1543,11 +1785,16 @@ export function createEngine(canvas) {
       announce('INCOMING CALL');
       events.push({ type: 'sfx', name: 'ringStart' });
       events.push({ type: 'mission-ring', call: ev.call });
+    } else if (ev.type === 'dialogue') {
+      events.push({ type: 'sfx', name: 'ringStop' });
+      events.push({ type: 'mission-dialogue', call: ev.call });
+      announce(ev.call?.caller || 'CONTACT');
+      toast(ev.call?.dialogue || ev.call?.line || '');
     } else if (ev.type === 'briefing') {
       events.push({ type: 'sfx', name: 'ringStop' });
       events.push({ type: 'mission-briefing', call: ev.call });
       announce(ev.call?.caller || 'CONTACT');
-      toast(ev.call?.dialogue || ev.call?.line || '');
+      toast(ev.call?.briefing || ev.call?.dialogue || ev.call?.line || '');
     } else if (ev.type === 'declined' || ev.type === 'deferred') {
       events.push({ type: 'sfx', name: 'ringStop' });
       toast(ev.type === 'deferred' ? 'Maybe later. Another contact will ring.' : 'Declined. Another contact will ring.');
@@ -1559,6 +1806,21 @@ export function createEngine(canvas) {
         const bot = dropBot('enemy', missions.getJobsDone() * 4 + i, job.look, null, p.x, p.z);
         tracked.push(bot.id);
       });
+      if (job.kind === 'arrest' && job.suspect) {
+        const s = job.suspect;
+        const suspect = dropBot('enemy', 900 + missions.getJobsDone(), 'civilian', s.name || 'SUSPECT', s.x, s.z);
+        suspect.role = 'suspect';
+        suspect.arrestable = true;
+        suspect.home = { x: s.x, z: s.z };
+        tracked.push(suspect.id);
+        (s.decoys || []).forEach((d, i) => {
+          const decoy = dropBot('enemy', 910 + i, 'civilian', `CIV-${i + 1}`, d.x, d.z);
+          decoy.role = 'decoy';
+          decoy.home = { x: d.x, z: d.z };
+          tracked.push(decoy.id);
+        });
+        toast('Search clues, identify the suspect, then F to arrest. Do not kill the target.');
+      }
       missions.setTracked(tracked);
       announce('MISSION ACTIVE');
       toast(job.line);
@@ -1576,7 +1838,16 @@ export function createEngine(canvas) {
 
   function acceptCall() {
     if (mode !== 'streets' || phase !== 'live') return;
-    handleMissionEvent(missions.acceptRing());
+    const ev = missions.acceptRing();
+    handleMissionEvent(ev);
+    // Auto-advance dialogue → briefing after a short beat so the phone UI can show the line.
+    if (ev?.type === 'dialogue') {
+      window.setTimeout(() => {
+        if (missions.getPhase() === MissionPhase.DIALOGUE) {
+          handleMissionEvent(missions.continueDialogue());
+        }
+      }, 1600);
+    }
   }
 
   function declineCall() {
@@ -1599,6 +1870,41 @@ export function createEngine(canvas) {
     handleMissionEvent(missions.dismissResults());
   }
 
+  function tryStreetInteract() {
+    if (mode !== 'streets' || phase !== 'live' || player.down) return false;
+    const job = missions.getJob();
+    if (!job || job.kind !== 'arrest' || missions.getPhase() !== MissionPhase.ACTIVE) return false;
+    // Clue search
+    for (const clue of job.cluePoints || []) {
+      if (clue.found) continue;
+      if (Math.hypot(player.pos.x - clue.x, player.pos.z - clue.z) <= 2.4) {
+        if (missions.findClue(clue.id)) {
+          announce('CLUE LOGGED');
+          toast(`${clue.label} — evidence recorded.`);
+          sfx('uav');
+          return true;
+        }
+      }
+    }
+    // Arrest
+    if (!job.suspect?.identified) {
+      toast('Gather more clues before you can ID the suspect.');
+      return true;
+    }
+    const suspect = bots.find((b) => b.alive && b.role === 'suspect');
+    if (suspect && Math.hypot(player.pos.x - suspect.x, player.pos.z - suspect.z) <= 2.6) {
+      suspect.alive = false;
+      suspect.group.visible = false;
+      job.suspect.detained = true;
+      missions.markObjective('arrest');
+      missions.addEvidence(`Detained ${job.suspect.name || 'suspect'}`);
+      finishJob('SUSPECT DETAINED');
+      return true;
+    }
+    toast('Approach the identified suspect and press F to arrest.');
+    return true;
+  }
+
   function finishJob(msg) {
     const job = missions.getJob();
     if (!job || job.done) return;
@@ -1610,6 +1916,7 @@ export function createEngine(canvas) {
 
   function updateStreets(dt) {
     if (mode !== 'streets' || phase !== 'live' || ended || ending) return;
+    interactPrompt = '';
     if (!missions.isUiBlocking()) {
       handleMissionEvent(missions.tick(dt));
     }
@@ -1624,7 +1931,18 @@ export function createEngine(canvas) {
         const b = bots.find((bot) => bot.id === id);
         return b && !b.alive;
       });
-      if (job.kind === 'reach' && inside) finishJob('ON SITE');
+      if (job.kind === 'arrest') {
+        for (const clue of job.cluePoints || []) {
+          if (!clue.found && Math.hypot(player.pos.x - clue.x, player.pos.z - clue.z) <= 2.4) {
+            interactPrompt = `F  —  INSPECT ${String(clue.label || 'CLUE').toUpperCase()}`;
+          }
+        }
+        const suspect = bots.find((b) => b.alive && b.role === 'suspect');
+        if (suspect && job.suspect?.identified && Math.hypot(player.pos.x - suspect.x, player.pos.z - suspect.z) <= 2.6) {
+          interactPrompt = `F  —  ARREST ${job.suspect.name || 'SUSPECT'}`;
+        }
+        if (suspect) beacon.position.set(suspect.x, 4.2, suspect.z);
+      } else if (job.kind === 'reach' && inside) finishJob('ON SITE');
       else if (job.kind === 'deliver' && driving && inside) finishJob('CAR DELIVERED');
       else if ((job.kind === 'intel' || job.kind === 'stealth' || job.kind === 'rescue' || job.kind === 'pursuit') && inside) {
         const msg = {
@@ -1785,7 +2103,7 @@ export function createEngine(canvas) {
       camera.position.lerp(new THREE.Vector3(bx, 1.85, bz), 0.12);
       camera.lookAt(spec.x, 1.25, spec.z);
     }
-    const activeId = w?.def.id;
+    const activeId = viewmodelKey(w?.def.id);
     const bob = Math.sin(simT * (keys.ShiftLeft ? 13 : 9.5)) * Math.hypot(player.vel.x, player.vel.z) * 0.006;
     const third = isThirdPerson();
     for (const [id, vm] of Object.entries(viewmodels)) {
@@ -1802,7 +2120,7 @@ export function createEngine(canvas) {
         vm.flashSprite.visible = true;
       } else vm.flashSprite.visible = false;
     }
-    const zoom = third ? (activeId === 'dmr' ? 14 : 8) : (activeId === 'dmr' ? 24 : 13);
+    const zoom = third ? (activeId === 'dmr' || activeId === 'kar98' ? 14 : 8) : (activeId === 'dmr' ? 24 : 13);
     const baseFov = third ? Math.min(82, settings.fov - 8) : settings.fov;
     const wantFov = driving ? 78 : (mode !== 'menu' ? baseFov : 74) - player.ads * zoom;
     if (Math.abs(camera.fov - wantFov) > 0.05) {
@@ -1833,7 +2151,13 @@ export function createEngine(canvas) {
       if (g.life <= 0) {
         fx.remove(g.mesh);
         grenades.splice(i, 1);
-        blast(g.x, g.z, 6, 120, { player: true, team: 'ally', name: 'CADET-1', weapon: 'FRAG' });
+        if (g.kind === 'smoke') {
+          puff(new THREE.Vector3(g.x, 0.9, g.z), 0xd8d8d8, 2.2);
+          puff(new THREE.Vector3(g.x, 1.5, g.z), 0xb8b8b8, 1.6);
+          toast('Smoke out — push while sightlines are cut.');
+        } else {
+          blast(g.x, g.z, 6, 120, { player: true, team: 'ally', name: 'CADET-1', weapon: 'FRAG' });
+        }
       }
     }
     for (let i = blasts.length - 1; i >= 0; i--) {
@@ -2015,6 +2339,56 @@ export function createEngine(canvas) {
           toast(`Wave ${round.wave} / ${round.waveMax}`);
         }
       }
+      return;
+    }
+
+    if (mode === 'convoy' && round.convoy) {
+      const c = round.convoy;
+      beacon.visible = true;
+      beacon.position.set(c.x, 3.4, c.z);
+      c.x += c.vx * dt;
+      c.z += c.vz * dt;
+      if (c.x > 28 || c.x < -28) c.vx *= -1;
+      if (c.z > 28 || c.z < -28) c.vz *= -1;
+      const near = !player.down && Math.hypot(player.pos.x - c.x, player.pos.z - c.z) <= 6;
+      if (near) round.convoyT += dt;
+      else round.convoyT = Math.max(0, round.convoyT - dt * 0.25);
+      if (round.convoyT >= (round.convoyNeed || 45)) beginEnd('win');
+      return;
+    }
+
+    if (mode === 'infil' && round.infil) {
+      const spot = round.infil;
+      beacon.visible = true;
+      beacon.position.set(spot.x, 3.4, spot.z);
+      const near = !player.down && Math.hypot(player.pos.x - spot.x, player.pos.z - spot.z) <= 3.2;
+      if (near) {
+        round.infilHold += dt;
+        if (round.infilHold >= 5) beginEnd('win');
+      } else round.infilHold = Math.max(0, round.infilHold - dt * 0.4);
+      return;
+    }
+
+    if (mode === 'hostage' && round.hostage) {
+      const h = round.hostage;
+      beacon.visible = true;
+      if (!round.hostageSecured) {
+        beacon.position.set(h.x, 3.4, h.z);
+        const near = !player.down && Math.hypot(player.pos.x - h.x, player.pos.z - h.z) <= 3.2;
+        if (near) {
+          round.hostageSecured = true;
+          announce('HOSTAGES SECURE');
+          toast('Move to the extract beacon.');
+        }
+      } else if (round.extract) {
+        const e = round.extract;
+        beacon.position.set(e.x, 3.6, e.z);
+        const near = !player.down && Math.hypot(player.pos.x - e.x, player.pos.z - e.z) <= 3.4;
+        if (near) {
+          round.extractHold += dt;
+          if (round.extractHold >= EXTRACT_HOLD) beginEnd('win');
+        } else round.extractHold = Math.max(0, round.extractHold - dt * 0.5);
+      }
     }
   }
 
@@ -2058,17 +2432,44 @@ export function createEngine(canvas) {
     if (mode === 'ranked') return `Ranked local  ·  First to ${scoreLimit}  ·  MMR on the line`;
     if (mode === 'streets') {
       const snap = missions.snapshot();
+      if (snap.phase === MissionPhase.NOTICE) return 'New intelligence available…';
       if (snap.phase === MissionPhase.RINGING && snap.call) {
         return `${snap.call.caller} is calling.  Y accept  ·  N decline.`;
+      }
+      if (snap.phase === MissionPhase.DIALOGUE && snap.call) {
+        return `${snap.call.caller}: ${snap.call.dialogue || snap.call.line || ''}`.slice(0, 90);
       }
       if (snap.phase === MissionPhase.BRIEFING && snap.call) {
         return `${snap.call.name} — review briefing. Enter accept · N not now.`;
       }
-      if (snap.phase === MissionPhase.RESULTS) {
-        return 'Mission complete. Enter to keep exploring.';
+      if (snap.phase === MissionPhase.DEBRIEF) {
+        return 'Mission debrief. Enter to keep exploring.';
       }
-      if (snap.job) return snap.job.line || snap.job.name;
-      return 'Walk the city. A call is coming. F takes a car.';
+      if (snap.job) {
+        if (snap.job.kind === 'arrest') {
+          const s = snap.job.suspect;
+          if (!snap.job.cluesFound) return 'Search the block for clues (F). Identify before you arrest.';
+          if (!s?.identified) return `Clues ${snap.job.cluesFound}/${Math.min(2, snap.job.cluesNeed || 2)} — keep searching.`;
+          return s.detained ? 'Suspect detained.' : 'Suspect ID’d — approach and F to arrest.';
+        }
+        return snap.job.line || snap.job.name;
+      }
+      return 'Old Quarter open. A call is coming. F takes a car.';
+    }
+    if (mode === 'convoy' && round?.convoy) {
+      const pct = Math.min(100, Math.round((round.convoyT / (round.convoyNeed || 45)) * 100));
+      return round.side === 'escort'
+        ? `Escort convoy  ${pct}%  ·  Stay near the truck`
+        : `Intercept convoy  ${pct}%  ·  Hold near the route`;
+    }
+    if (mode === 'infil' && round?.infil) {
+      const pct = Math.min(100, Math.round((round.infilHold / 5) * 100));
+      return pct > 0 ? `Securing objective room… ${pct}%` : 'Breach the facility marker and hold the room.';
+    }
+    if (mode === 'hostage' && round?.hostage) {
+      if (!round.hostageSecured) return 'Reach the hostages. Keep them alive.';
+      const pct = Math.min(100, Math.round((round.extractHold / EXTRACT_HOLD) * 100));
+      return pct > 0 ? `Extracting hostages… ${pct}%` : 'Hostages secured — move to extract.';
     }
     return `First side to ${scoreLimit}. Shots ping the minimap.`;
   }
@@ -2155,7 +2556,7 @@ export function createEngine(canvas) {
       const enemies = bots.filter((b) => b.team === 'enemy');
       if (enemies.length && enemies.every((b) => !b.alive)) beginEnd('win');
       else if (timeLeft <= 0 && !round?.bombPlanted) beginEnd('loss');
-    } else if (mode === 'extract' || mode === 'pursuit') {
+    } else if (mode === 'extract' || mode === 'pursuit' || mode === 'convoy' || mode === 'infil' || mode === 'hostage') {
       if (timeLeft <= 0) beginEnd('loss');
     } else if (mode === 'coop' || mode === 'survival') {
       if (timeLeft <= 0) beginEnd(round && round.wave >= round.waveMax ? 'win' : 'loss');
@@ -2194,14 +2595,22 @@ export function createEngine(canvas) {
   }
 
   function promptText() {
+    if (interactPrompt) return interactPrompt;
     if (mode === 'streets') {
       const mPhase = missions.getPhase();
       if (mPhase === MissionPhase.RINGING) return 'Y  —  ACCEPT CALL      N  —  DECLINE';
+      if (mPhase === MissionPhase.DIALOGUE) return 'ENTER  —  CONTINUE BRIEFING';
       if (mPhase === MissionPhase.BRIEFING) return 'ENTER  —  ACCEPT MISSION      N  —  NOT NOW';
-      if (mPhase === MissionPhase.RESULTS) return 'ENTER  —  CONTINUE EXPLORING';
+      if (mPhase === MissionPhase.DEBRIEF) return 'ENTER  —  CONTINUE EXPLORING';
       if (driving) return 'F  —  EXIT      W A S D  DRIVE      SPACE  HANDBRAKE';
-      if (jackTarget) return 'F  —  KICK THE DRIVER, TAKE THE CAR';
     }
+    if (gunPickupTarget) {
+      const have = player.weapons.some((w) => w.def.id === gunPickupTarget.def.id);
+      return have
+        ? `F  —  TAKE AMMO · ${gunPickupTarget.def.name}`
+        : `F  —  PICK UP ${gunPickupTarget.def.name}`;
+    }
+    if (mode === 'streets' && jackTarget) return 'F  —  KICK THE DRIVER, TAKE THE CAR';
     if (mode === 'range' && world.interact[0]) {
       const pad = world.interact[0];
       if (Math.hypot(player.pos.x - pad.x, player.pos.z - pad.z) < pad.r) return pad.label;
@@ -2234,17 +2643,23 @@ export function createEngine(canvas) {
     for (const vm of Object.values(viewmodels)) vm.group.visible = false;
   }
 
-  function resetPlayerWeapons(primary, secondary) {
-    player.weapons = [primary, secondary].filter(Boolean).map((def) => ({
-      def,
-      mag: def.mag,
-      reserve: def.reserve,
-      cd: 0,
-      reloading: false,
-      reloadT: 0,
-    }));
+  function resetPlayerWeapons(primary, secondary, melee) {
+    const a = primary || WEAPONS.carbine;
+    let b = secondary || WEAPONS.pistol;
+    if (!b || b.id === a.id) b = a.id === 'pistol' ? WEAPONS.knife : WEAPONS.pistol;
+    player.weapons = [makeWeaponState(a), makeWeaponState(b)];
+    if (melee && melee.id !== a.id && melee.id !== b.id) {
+      player.weapons.push(makeWeaponState(melee));
+    }
     player.slot = 0;
     player.ads = 0;
+  }
+
+  function switchSlot(next) {
+    if (!player.weapons[next] || player.slot === next) return;
+    player.slot = next;
+    const w = gun();
+    if (w) w.reloading = false;
   }
 
   window.addEventListener('resize', () => {
@@ -2260,25 +2675,28 @@ export function createEngine(canvas) {
     if (e.code === 'KeyG') throwFrag();
     if (e.code === 'KeyX') callAir();
     if (e.code === 'KeyF') tryInteract();
-    if (e.code === 'KeyY') {
-      if (missions.getPhase() === MissionPhase.RINGING) acceptCall();
-      else if (missions.getPhase() === MissionPhase.BRIEFING) acceptMission();
-      else if (missions.getPhase() === MissionPhase.RESULTS) dismissMissionResults();
+    if (e.code === 'KeyY' || e.code === 'KeyT') {
+      const mp = missions.getPhase();
+      if (mp === MissionPhase.RINGING) acceptCall();
+      else if (mp === MissionPhase.DIALOGUE) handleMissionEvent(missions.continueDialogue());
+      else if (mp === MissionPhase.BRIEFING) acceptMission();
+      else if (mp === MissionPhase.DEBRIEF) dismissMissionResults();
+      else if (e.code === 'KeyT') throwNade('tactical');
     }
     if (e.code === 'KeyN') {
       if (missions.getPhase() === MissionPhase.RINGING) declineCall();
       else if (missions.getPhase() === MissionPhase.BRIEFING) deferMission();
     }
     if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      if (missions.getPhase() === MissionPhase.BRIEFING) acceptMission();
-      else if (missions.getPhase() === MissionPhase.RESULTS) dismissMissionResults();
+      const mp = missions.getPhase();
+      if (mp === MissionPhase.DIALOGUE) handleMissionEvent(missions.continueDialogue());
+      else if (mp === MissionPhase.BRIEFING) acceptMission();
+      else if (mp === MissionPhase.DEBRIEF) dismissMissionResults();
     }
-    if (e.code === 'Digit1') player.slot = 0;
-    if (e.code === 'Digit2' && player.weapons[1]) {
-      player.slot = 1;
-      const w = gun();
-      if (w) w.reloading = false;
-    }
+    if (e.code === 'Digit1') switchSlot(0);
+    if (e.code === 'Digit2') switchSlot(1);
+    if (e.code === 'Digit3') switchSlot(2);
+    if (e.code === 'KeyQ') switchSlot((player.slot + 1) % Math.max(1, player.weapons.length));
     if (e.code === 'Space' && player.onGround && phase === 'live' && !player.down && !driving) {
       player.vel.y = 6.8;
       player.onGround = false;
@@ -2314,6 +2732,12 @@ export function createEngine(canvas) {
     if (e.button === 2) adsHeld = false;
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    if (document.pointerLockElement !== canvas || mode === 'menu' || paused || ended || player.down) return;
+    if (player.weapons.length < 2) return;
+    e.preventDefault();
+    switchSlot(player.slot === 0 ? 1 : 0);
+  }, { passive: false });
   window.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas || mode === 'menu' || paused || ended) return;
     const adsScale = player.ads > 0.55 ? 0.55 : 1;
@@ -2336,6 +2760,9 @@ export function createEngine(canvas) {
     acceptMission,
     deferMission,
     dismissMissionResults,
+    queueOperation(opId) {
+      pendingOpId = opId || null;
+    },
     isPaused() { return paused; },
     inMatch() { return mode !== 'menu'; },
     isEnded() { return ended; },
@@ -2366,8 +2793,12 @@ export function createEngine(canvas) {
       mode = config.mode;
       mission = config.mission || null;
       perk = config.perk || { sprint: 1, reload: 1, flinch: 1, scavenger: false };
-      lethal = config.lethal || 'none';
+      lethal = config.lethal || 'frag';
+      tactical = config.tactical || 'smoke';
       if (config.vehicle) garageVehicle = { ...garageVehicle, ...config.vehicle };
+      if (config.look) {
+        rebuildPlayerLook(config.look, worldGunKind(config.primary?.id || 'carbine'));
+      }
       const kind = mapKindForMode(mode);
       if (mapKind !== kind) mount(kind);
       clearBots();
@@ -2402,6 +2833,7 @@ export function createEngine(canvas) {
         waveSpawnIn: 0,
       };
       player.hp = 100;
+      player.armor = 100;
       player.down = false;
       player.elims = 0;
       player.deaths = 0;
@@ -2420,16 +2852,25 @@ export function createEngine(canvas) {
       player.walkPhase = 0;
       player.pitch = 0;
       player.kick = 0;
-      player.frags = lethal === 'frag' ? 1 : 0;
+      player.frags = LETHALS[lethal]?.count || START_BOMBS;
+      player.tacs = LETHALS[tactical]?.count || 1;
       player.death = null;
       playerRig.group.visible = false;
-      resetPlayerWeapons(config.primary, config.secondary);
+      resetPlayerWeapons(config.primary, config.secondary, config.melee);
       const waveModes = mode === 'coop' || mode === 'survival';
       respawnOn = mode === 'tdm' || mode === 'dom' || mode === 'ranked' || mode === 'empire'
-        || mode === 'extract' || mode === 'coop' || !!mission?.respawn;
+        || mode === 'extract' || mode === 'coop' || mode === 'streets'
+        || mode === 'convoy' || mode === 'infil' || mode === 'hostage' || !!mission?.respawn;
       botRespawnOn = mode === 'tdm' || mode === 'dom' || mode === 'ranked' || mode === 'empire'
-        || mode === 'extract' || mode === 'pursuit' || !!mission?.respawn;
-      missions.reset(6);
+        || mode === 'extract' || mode === 'pursuit' || mode === 'streets'
+        || mode === 'convoy' || mode === 'infil' || mode === 'hostage' || !!mission?.respawn;
+      missions.reset(pendingOpId ? 2.5 : 6);
+      if (pendingOpId) {
+        const op = getOperation(pendingOpId);
+        const job = operationAsJob(op);
+        if (job) missions.queueJob(job, { immediate: true });
+        pendingOpId = null;
+      }
       events.push({ type: 'sfx', name: 'ringStop' });
       events.push({ type: 'mission-clear-ui' });
       carsJacked = 0;
@@ -2457,6 +2898,37 @@ export function createEngine(canvas) {
         round.extract = { x: spotE.x, z: spotE.z };
         for (let i = 0; i < 3; i++) spawnBot('ally', i);
         for (let i = 0; i < 6; i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
+      } else if (mode === 'convoy') {
+        round.convoy = { x: -18, z: 0, vx: 3.2, vz: 0.4 };
+        round.convoyT = 0;
+        round.convoyNeed = 40;
+        round.side = 'escort';
+        for (let i = 0; i < 3; i++) spawnBot('ally', i);
+        for (let i = 0; i < 5; i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
+      } else if (mode === 'infil') {
+        const spot = world.spawns.enemy[1] || world.spawns.enemy[0] || { x: 8, z: -18 };
+        round.infil = { x: spot.x, z: spot.z };
+        round.infilHold = 0;
+        for (let i = 0; i < 2; i++) spawnBot('ally', i);
+        for (let i = 0; i < 6; i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
+      } else if (mode === 'hostage') {
+        const hSpot = world.spawns.enemy[0] || { x: -10, z: -16 };
+        const eSpot = world.spawns.ally[0] || { x: 0, z: 20 };
+        round.hostage = { x: hSpot.x, z: hSpot.z };
+        round.extract = { x: eSpot.x, z: eSpot.z };
+        round.hostageSecured = false;
+        round.extractHold = 0;
+        for (let i = 0; i < 3; i++) spawnBot('ally', i);
+        for (let i = 0; i < 5; i++) {
           const bot = spawnBot('enemy', i);
           bot.home = { x: bot.x, z: bot.z };
         }
@@ -2497,18 +2969,19 @@ export function createEngine(canvas) {
       const spot = takeSpawn(mode === 'pursuit' ? 'enemy' : 'ally');
       player.pos.set(spot.x, 0, spot.z);
       objectives = (mission?.objectives || []).map((o) => ({ ...o, done: false }));
-      const minutes = Math.min(60, Math.max(5, Number(config.minutes) || 15));
-      if (mode === 'tdm') timeLeft = 360;
-      else if (mode === 'ranked') timeLeft = RANKED.timeLimit;
-      else if (mode === 'dom' || mode === 'empire') timeLeft = 300;
-      else if (mode === 'snd') timeLeft = 180;
-      else if (mode === 'extract') timeLeft = 150;
-      else if (mode === 'pursuit') timeLeft = 180;
-      else if (mode === 'coop') timeLeft = 360;
-      else if (mode === 'survival') timeLeft = 480;
-      else if (mode === 'campaign') timeLeft = mission.time || 240;
-      else if (mode === 'streets') timeLeft = minutes * 60;
-      else timeLeft = 0;
+      if (mode === 'streets') timeLeft = STREETS_MINUTES * 60;
+      else if (mode === 'range') timeLeft = 0;
+      else if (mode === 'tdm') timeLeft = Math.max(MIN_MATCH_SEC, 360);
+      else if (mode === 'ranked') timeLeft = Math.max(MIN_MATCH_SEC, RANKED.timeLimit);
+      else if (mode === 'dom' || mode === 'empire') timeLeft = Math.max(MIN_MATCH_SEC, 300);
+      else if (mode === 'snd') timeLeft = Math.max(MIN_MATCH_SEC, 300);
+      else if (mode === 'extract' || mode === 'convoy' || mode === 'infil' || mode === 'hostage') {
+        timeLeft = Math.max(MIN_MATCH_SEC, 300);
+      } else if (mode === 'pursuit') timeLeft = Math.max(MIN_MATCH_SEC, 300);
+      else if (mode === 'coop') timeLeft = Math.max(MIN_MATCH_SEC, 360);
+      else if (mode === 'survival') timeLeft = Math.max(MIN_MATCH_SEC, 480);
+      else if (mode === 'campaign') timeLeft = Math.max(MIN_MATCH_SEC, mission.time || 300);
+      else timeLeft = MIN_MATCH_SEC;
       phase = 'countdown';
       countdown = 3.4;
       world.flags.forEach((f) => {
@@ -2524,18 +2997,21 @@ export function createEngine(canvas) {
       beacon.visible = false;
       announce('STAND BY');
       const tips = {
-        streets: 'Third-person streets. Phone jobs open a briefing before activation. F jacks a car.',
-        snd: 'Attacker: plant at the beacon site. No respawns. Local AI defense.',
+        streets: 'Old Quarter open world. Phone ops, F jacks a car. Suspect Arrest: clues then F to detain — do not kill the target.',
+        snd: 'Attacker: plant at the beacon site. Five minutes. Local AI defense.',
         extract: 'Push to the extract beacon and hold. Local AI pressure.',
+        convoy: 'Stay near the moving convoy to score escort progress. Scaffold rules. Local AI.',
+        infil: 'Breach the facility marker and hold the objective room. Scaffold rules.',
+        hostage: 'Secure hostages, then extract. Keep the rescue clean. Scaffold rules.',
         coop: 'Clear waves with your AI fireteam. Local co-op — not online.',
         survival: 'One life. Survive to wave 8. Local AI.',
-        empire: 'Claim territory blocks. Score wins. Local AI crews.',
+        empire: 'Rotating hardpoint / territory. Score wins. Local AI crews.',
         pursuit: 'Build heat, then hold the evade point. Police AI chase. Local sim.',
-        ranked: 'Local ranked TDM. First to 20. Your save MMR updates after.',
+        ranked: 'Local ranked. Competitive rules. Your save MMR updates after.',
       };
       toast(tips[mode] || (mode === 'range'
         ? 'Call your distance. F starts the pop-up drill.'
-        : 'Blue helmets are friendlies. Orange helmets are the opposition.'));
+        : 'Two guns. Kill a hostile, walk to their drop, F to pick it up. 1 / 2 / Q to switch.'));
       if (waveModes) announce(MODE_TITLES[mode] || 'ENGAGE');
     },
     getHud() {
@@ -2615,20 +3091,48 @@ export function createEngine(canvas) {
       }
       const missionSnap = mode === 'streets' ? missions.snapshot() : null;
       const activeJob = missionSnap?.job || null;
+      const beaconPos = (() => {
+        if (mode === 'streets' && activeJob && !activeJob.done) return { x: activeJob.x, z: activeJob.z };
+        if (mode === 'snd' && round?.site) return { x: round.site.x, z: round.site.z };
+        if (mode === 'extract' && round?.extract) return { x: round.extract.x, z: round.extract.z };
+        if (mode === 'pursuit' && round?.evade) return { x: round.evade.x, z: round.evade.z };
+        const reach = objectives.find((o) => o.type === 'reach' && !o.done);
+        return reach ? { x: reach.x, z: reach.z } : null;
+      })();
+      const beaconDist = beaconPos
+        ? Math.hypot(beaconPos.x - player.pos.x, beaconPos.z - player.pos.z)
+        : null;
+      const caliberOf = (def) => {
+        if (!def || def.melee) return 'MELEE';
+        const c = def.className || '';
+        if (/smg/i.test(c)) return '9 mm';
+        if (/pistol/i.test(c)) return '9 mm';
+        if (/marksman|sniper/i.test(c)) return '7.62 mm';
+        if (/shotgun/i.test(c)) return '12 GA';
+        if (/lmg|machine/i.test(c)) return '5.56 mm';
+        return '5.56 mm';
+      };
       return {
         mode,
         mapName: world?.mapName || '',
+        mapCity: mode === 'streets' ? 'Los Santos City' : 'Warzone Underworld',
         phase,
         ended,
         paused,
         hp: Math.max(0, player.hp),
+        armor: Math.max(0, player.armor ?? 100),
         down: player.down,
         respawnIn: Math.max(0, player.respawnIn),
         death: player.death,
-        weaponName: w ? w.def.name : '',
-        fireMode: w ? (w.def.auto ? 'AUTO' : 'SEMI') : '',
-        mag: w ? w.mag : 0,
-        reserve: w ? w.reserve : 0,
+        weaponName: w
+          ? `${w.def.name} · ${player.slot + 1}/${Math.max(1, player.weapons.length)}`
+          : '',
+        fireMode: w ? (w.def.melee ? 'MELEE' : w.def.auto ? 'AUTO' : 'SEMI') : '',
+        caliber: caliberOf(w?.def),
+        weaponSlot: player.slot,
+        weapons: player.weapons.map((item) => item.def.name),
+        mag: w ? (w.def.melee ? '—' : w.mag) : 0,
+        reserve: w ? (w.def.melee ? '' : w.reserve) : 0,
         reload: w && w.reloading ? 1 - w.reloadT / (w.def.reload * (perk.reload || 1)) : 0,
         ads: player.ads,
         scoreLeft,
@@ -2637,10 +3141,14 @@ export function createEngine(canvas) {
         rightCap,
         timeLeft,
         objective: objectiveLine(),
+        missionTitle: activeJob?.name || (mode === 'campaign' && mission?.name) || null,
+        missionActive: !!(activeJob && !activeJob.done) || (mode === 'campaign' && objectives.length > 0),
+        beaconDist,
         streak: player.streak,
         airArmed: player.airArmed,
         uav: uavT > 0,
         frags: player.frags,
+        stims: 2,
         gap,
         hot,
         targetTag,
@@ -2675,18 +3183,11 @@ export function createEngine(canvas) {
           : null,
         missionPhase: missionSnap?.phase || null,
         briefing: missionSnap?.phase === MissionPhase.BRIEFING ? missionSnap.call : null,
-        missionResults: missionSnap?.phase === MissionPhase.RESULTS ? missionSnap.results : null,
+        missionResults: missionSnap?.phase === MissionPhase.DEBRIEF ? missionSnap.results : null,
         driving: !!driving,
         thirdPerson: isThirdPerson() && !driving,
         vehicleName: garageVehicle.name || '',
-        beacon: (() => {
-          if (mode === 'streets' && activeJob && !activeJob.done) return { x: activeJob.x, z: activeJob.z };
-          if (mode === 'snd' && round?.site) return { x: round.site.x, z: round.site.z };
-          if (mode === 'extract' && round?.extract) return { x: round.extract.x, z: round.extract.z };
-          if (mode === 'pursuit' && round?.evade) return { x: round.evade.x, z: round.evade.z };
-          const reach = objectives.find((o) => o.type === 'reach' && !o.done);
-          return reach ? { x: reach.x, z: reach.z } : null;
-        })(),
+        beacon: beaconPos,
         rows: scoreRows(),
         elims: player.elims,
         deaths: player.deaths,
@@ -2744,6 +3245,7 @@ export function createEngine(canvas) {
         updateSpecialModes(dt);
         updateTargets(dt);
         updateCars(dt);
+        updateGroundGuns(dt);
         updateStreets(dt);
         updateObjectives();
         checkWin();
