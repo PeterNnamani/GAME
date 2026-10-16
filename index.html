@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Warzone Underworld</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e11d2e' d='M16 3 29 28H3Z'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="fatal" class="hidden"></div>
+
+  <div id="overlay">
+    <section id="screen-boot" class="screen">
+      <div class="login-shell">
+        <div class="login-brand">
+          <p class="eyebrow">Online</p>
+          <h1>WARZONE<br><span>UNDERWORLD</span></h1>
+          <p class="login-tag">MILITARY POWER / STREET EMPIRES / ONE WORLD</p>
+        </div>
+        <form id="login-form" class="login-card" autocomplete="on">
+          <p class="eyebrow">Operator login</p>
+          <label>Callsign
+            <input id="login-name" name="username" maxlength="18" placeholder="Enter callsign" required>
+          </label>
+          <label>Access code
+            <input id="login-pass" name="password" type="password" maxlength="24" placeholder="••••••••" value="underworld">
+          </label>
+          <button type="submit" class="gold" data-act="login-go">Sign in</button>
+          <button type="button" class="ghost" data-act="login-guest">Continue as guest</button>
+          <p class="dim login-note">Same flow as a live service lobby. Your record stays on this machine.</p>
+        </form>
+      </div>
+    </section>
+
+    <section id="screen-menu" class="screen hidden lobby-hub">
+      <header class="lobby-top">
+        <div class="lobby-brand">WARZONE<br><span>UNDERWORLD</span></div>
+        <nav class="lobby-tabs" id="lobby-tabs">
+          <button type="button" class="on" data-act="lobby-panel" data-panel="home">Lobby</button>
+          <button type="button" data-act="lobby-panel" data-panel="play">Play</button>
+          <button type="button" data-act="lobby-panel" data-panel="loadout">Loadout</button>
+          <button type="button" data-act="lobby-panel" data-panel="store">Store</button>
+          <button type="button" data-act="toast-soon">Battle Pass</button>
+          <button type="button" data-act="lobby-panel" data-panel="settings">Settings</button>
+        </nav>
+        <div class="lobby-profile">
+          <div class="avatar" id="avatar-mark">P</div>
+          <div>
+            <strong id="profile-name">OPERATOR</strong>
+            <span id="rank-level">LV. 1</span>
+          </div>
+          <div class="currency"><b id="cp-val">CP 0</b><b id="cash-val">$ 0</b></div>
+          <button type="button" class="icon-btn" data-act="lobby-panel" data-panel="settings" title="Settings">⚙</button>
+        </div>
+      </header>
+
+      <div class="lobby-body">
+        <aside class="lobby-rail" id="lobby-rail">
+          <button type="button" class="rail on" data-act="lobby-panel" data-panel="play"><i>▶</i><span>Play</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="missions"><i>◎</i><span>Missions</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="streets"><i>▣</i><span>Open World</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="play"><i>☰</i><span>Multiplayer</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="vehicles"><i>▣</i><span>Vehicles</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="weapons"><i>⚔</i><span>Weapons</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="character"><i>○</i><span>Character</span></button>
+          <button type="button" class="rail" data-act="lobby-panel" data-panel="store"><i>$</i><span>Store</span></button>
+        </aside>
+
+        <div class="lobby-stage">
+          <div class="operator-stage" id="operator-stage" aria-hidden="true">
+            <canvas id="lobby-human" width="640" height="860"></canvas>
+            <div class="operator-tag">
+              <p class="eyebrow" id="outfit-tag">OPERATOR BLACK</p>
+              <strong id="vehicle-tag">PHANTOM GT</strong>
+            </div>
+          </div>
+
+          <div class="lobby-panels">
+            <div class="lobby-panel on" data-panel="home" id="panel-home">
+              <div class="lobby-home">
+                <div class="lobby-center">
+                  <p class="eyebrow" id="rank-name">RECRUIT</p>
+                  <p id="xp-label" class="dim">0 / 420 XP</p>
+                  <div class="xp lobby-xp"><span id="xp-fill"></span></div>
+                  <p id="class-line" class="map-chip">CLASS 01</p>
+                  <p id="record-line" class="dim">No matches on the record yet</p>
+                  <p class="lobby-slogan">NO RULES. JUST SURVIVAL.</p>
+                </div>
+                <div class="lobby-modes">
+                  <button type="button" class="mode-card season" data-act="lobby-panel" data-panel="streets">
+                    <span>Season 1</span>
+                    <strong>NEW WAR. NEW RULES.</strong>
+                    <em>Open the streets. Answer the phone. Take any car.</em>
+                  </button>
+                  <button type="button" class="mode-card" data-act="lobby-panel" data-panel="missions">
+                    <span>Campaign</span>
+                    <strong>STORY-DRIVEN MISSIONS</strong>
+                    <em>Three graded force-on-force drills.</em>
+                  </button>
+                  <button type="button" class="mode-card" data-act="lobby-panel" data-panel="play">
+                    <span>Multiplayer</span>
+                    <strong>TEAM DEATHMATCH | DOMINATION</strong>
+                    <em>Find a match. Scorestreaks. Scoreboard.</em>
+                  </button>
+                  <button type="button" class="mode-card" data-act="lobby-panel" data-panel="streets">
+                    <span>Open World</span>
+                    <strong>EXPLORE | DRIVE | TAKE OVER</strong>
+                    <em>Ghetto, docks, bush line. 5 min to 1 hour.</em>
+                  </button>
+                  <button type="button" class="mode-card" data-act="nav-range">
+                    <span>Range</span>
+                    <strong>ZERO THE RIFLE</strong>
+                    <em>Live bay. Pop-up drill. Call your distance.</em>
+                  </button>
+                </div>
+              </div>
+              <div class="lobby-bottom">
+                <button type="button" class="tile" data-act="toast-xp">
+                  <span>Weekend Event</span>
+                  <strong>DOUBLE XP</strong>
+                  <em id="xp-timer">2d 14h 32m</em>
+                </button>
+                <button type="button" class="tile" data-act="lobby-panel" data-panel="weapons">
+                  <span>Weapons</span>
+                  <strong>CUSTOMIZE LOADOUTS</strong>
+                </button>
+                <button type="button" class="tile" data-act="lobby-panel" data-panel="vehicles">
+                  <span>Vehicles</span>
+                  <strong>CARS · JACK · DELIVER</strong>
+                </button>
+                <button type="button" class="tile" data-act="lobby-panel" data-panel="character">
+                  <span>Character</span>
+                  <strong>OUTFIT · LOOK</strong>
+                </button>
+                <button type="button" class="tile" data-act="lobby-panel" data-panel="controls">
+                  <span>Controls</span>
+                  <strong>MOUSE LOOK 360°</strong>
+                </button>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="play" id="panel-play">
+              <div class="panel-shell play-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Deployment</p>
+                    <h2>FIND A MATCH</h2>
+                  </div>
+                  <span id="deploy-rank" class="panel-meta"></span>
+                </header>
+                <div class="cards play-cards">
+                  <button type="button" class="card on" data-act="mode-tdm">
+                    <span>01</span>
+                    <strong>TEAM ELIMINATION</strong>
+                    <em>First to 30. Six minutes. Shots ping the map. Scorestreaks at 3, 5, and 7.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-dom">
+                    <span>02</span>
+                    <strong>DOMINATION</strong>
+                    <em>Flags A, B, and C score the round. Neutralizations do not. Hold what you can see.</em>
+                  </button>
+                </div>
+                <div class="deploy-bar">
+                  <div>
+                    <p class="eyebrow">Loadout</p>
+                    <p id="deploy-class">M4 PLATFORM</p>
+                  </div>
+                  <button type="button" class="ghost" data-act="lobby-panel" data-panel="loadout">Edit class</button>
+                  <button type="button" class="gold" data-act="find-match">Find match</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="loadout" id="panel-loadout">
+              <div class="panel-shell loadout-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Create a class</p>
+                    <h2>LOADOUT</h2>
+                  </div>
+                  <button type="button" class="ghost" data-act="lobby-panel" data-panel="home">Close</button>
+                </header>
+                <div class="barracks">
+                  <div>
+                    <p class="eyebrow">Primary</p>
+                    <div id="primary-list" class="picks"></div>
+                    <p class="eyebrow">Secondary</p>
+                    <div id="secondary-list" class="picks"></div>
+                  </div>
+                  <div>
+                    <p class="eyebrow">Perk</p>
+                    <div id="perk-list" class="picks"></div>
+                    <p class="eyebrow">Lethal</p>
+                    <div id="lethal-list" class="picks"></div>
+                  </div>
+                  <aside class="dossier">
+                    <p class="eyebrow">Why this tool</p>
+                    <p id="pick-lesson"></p>
+                    <div id="stat-bars"></div>
+                  </aside>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="weapons" id="panel-weapons">
+              <div class="panel-shell weapons-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Armory</p>
+                    <h2>WEAPONS</h2>
+                  </div>
+                  <button type="button" class="ghost" data-act="lobby-panel" data-panel="loadout">Full class</button>
+                </header>
+                <div class="armory-layout">
+                  <div class="armory-list" id="weapon-armory"></div>
+                  <aside class="armory-inspect dossier">
+                    <p class="eyebrow" id="weapon-class">Assault Rifle</p>
+                    <h3 id="weapon-name">M4 PLATFORM</h3>
+                    <p id="weapon-blurb" class="dim"></p>
+                    <div id="weapon-stats"></div>
+                    <button type="button" class="gold" data-act="equip-weapon">Equip to class</button>
+                  </aside>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="vehicles" id="panel-vehicles">
+              <div class="panel-shell vehicles-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Garage</p>
+                    <h2>VEHICLES</h2>
+                  </div>
+                  <span class="panel-meta">ACTIVE RIDE</span>
+                </header>
+                <div class="garage-layout">
+                  <div class="garage-list" id="vehicle-list"></div>
+                  <aside class="garage-inspect dossier">
+                    <div class="vehicle-preview" id="vehicle-preview"></div>
+                    <p class="eyebrow" id="vehicle-class">Supercar</p>
+                    <h3 id="vehicle-name">PHANTOM GT</h3>
+                    <p id="vehicle-blurb" class="dim"></p>
+                    <div id="vehicle-stats"></div>
+                    <button type="button" class="gold" data-act="equip-vehicle">Set as active</button>
+                  </aside>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="character" id="panel-character">
+              <div class="panel-shell character-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Operator</p>
+                    <h2>CHARACTER</h2>
+                  </div>
+                  <span class="panel-meta">CHANGE LOOK</span>
+                </header>
+                <div class="character-layout">
+                  <div class="outfit-list" id="outfit-list"></div>
+                  <aside class="outfit-inspect dossier">
+                    <p class="eyebrow">Appearance</p>
+                    <h3 id="outfit-name">OPERATOR BLACK</h3>
+                    <p id="outfit-blurb" class="dim"></p>
+                    <div class="swatch-row" id="outfit-swatches"></div>
+                    <button type="button" class="gold" data-act="equip-outfit">Wear outfit</button>
+                  </aside>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="missions" id="panel-missions">
+              <div class="panel-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Graded force-on-force</p>
+                    <h2>MISSION SELECT</h2>
+                  </div>
+                  <span class="panel-meta">THREE DRILLS</span>
+                </header>
+                <div id="mission-list" class="cards"></div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="streets" id="panel-streets">
+              <div class="panel-shell streets-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Underworld</p>
+                    <h2>OPEN STREETS</h2>
+                  </div>
+                </header>
+                <p class="lede">Set how long you are out. Once you are in, the phone rings. Accept and the job drops on the minimap. Any nearby car brakes when you step out — F kicks the driver.</p>
+                <label>Session length <strong id="mins-val">15 MIN</strong>
+                  <input id="opt-mins" type="range" min="5" max="60" step="5" value="15">
+                </label>
+                <ul class="keys">
+                  <li><b>DIME</b><span>Clear the ghetto</span></li>
+                  <li><b>KING</b><span>Clear the docks</span></li>
+                  <li><b>NIA</b><span>Deliver a stolen car to the bush line</span></li>
+                  <li><b>SWITCH</b><span>Meet under the billboard</span></li>
+                </ul>
+                <button type="button" class="gold" data-act="streets-go">Hit the streets</button>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="store" id="panel-store">
+              <div class="panel-shell">
+                <header class="panel-head">
+                  <div>
+                    <p class="eyebrow">Black market</p>
+                    <h2>STORE</h2>
+                  </div>
+                </header>
+                <div id="intel-list" class="intel-grid"></div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="settings" id="panel-settings">
+              <div class="panel-shell dossier-block narrow-panel">
+                <p class="eyebrow">Preferences</p>
+                <h2>SETTINGS</h2>
+                <label>Mouse sensitivity <strong id="sens-val"></strong>
+                  <input id="opt-sens" type="range" min="0.0008" max="0.005" step="0.0001">
+                </label>
+                <label>Field of view <strong id="fov-val"></strong>
+                  <input id="opt-fov" type="range" min="70" max="110" step="1">
+                </label>
+                <label>Volume <strong id="vol-val"></strong>
+                  <input id="opt-vol" type="range" min="0" max="1" step="0.01">
+                </label>
+                <label class="check"><input id="opt-invert" type="checkbox"> Invert look</label>
+                <div class="row">
+                  <button type="button" class="ghost" data-act="reset-save">Reset record</button>
+                  <button type="button" class="gold" data-act="lobby-panel" data-panel="home">Done</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lobby-panel" data-panel="controls" id="panel-controls">
+              <div class="panel-shell dossier-block narrow-panel">
+                <p class="eyebrow">Keyboard and mouse</p>
+                <h2>CONTROLS</h2>
+                <ul class="keys">
+                  <li><b>W A S D</b><span>Move</span></li>
+                  <li><b>Mouse</b><span>Free look 360°. Pitch up/down. Works on foot and in a car.</span></li>
+                  <li><b>Left click</b><span>Fire</span></li>
+                  <li><b>Right click</b><span>Aim down sights</span></li>
+                  <li><b>R</b><span>Reload</span></li>
+                  <li><b>Shift</b><span>Sprint</span></li>
+                  <li><b>Ctrl / C</b><span>Crouch. While sprinting, slide.</span></li>
+                  <li><b>Space</b><span>Jump</span></li>
+                  <li><b>1 / 2</b><span>Primary / sidearm</span></li>
+                  <li><b>G</b><span>Training frag</span></li>
+                  <li><b>X</b><span>Airstrike, once it is armed</span></li>
+                  <li><b>F</b><span>Range drill, or kick a driver and take the car</span></li>
+                  <li><b>Y / N</b><span>Accept or decline a phone job</span></li>
+                  <li><b>Tab</b><span>Scoreboard</span></li>
+                  <li><b>Esc</b><span>Pause</span></li>
+                </ul>
+                <button type="button" class="gold" data-act="controls-back">Back</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lobby-social">
+        <div class="social-box">
+          <p class="eyebrow">Online · 1/4</p>
+          <button type="button" class="ghost" data-act="toast-invite">+ Invite friends</button>
+        </div>
+        <div class="chat-box">
+          <div class="chat-tabs"><b class="on">Global</b><b>Team</b><b>Clan</b></div>
+          <div id="chat-log">
+            <p><span>ShadowKing</span> who is running open world</p>
+            <p><span>Rogue_7</span> docks are hot tonight</p>
+          </div>
+          <input id="chat-input" maxlength="80" placeholder="Type a message...">
+        </div>
+        <span id="clock" class="lobby-clock">00:00</span>
+      </div>
+    </section>
+
+    <section id="screen-search" class="screen hidden lobby-flow">
+      <div class="stage narrow dossier-block">
+        <p class="eyebrow" id="search-state">SEARCHING FOR A SIMULATION</p>
+        <h1 id="search-count">0/8</h1>
+        <ul id="roster"></ul>
+        <div class="boot-bar"><span></span></div>
+        <button type="button" class="ghost" data-act="cancel-search">Cancel</button>
+      </div>
+    </section>
+
+    <section id="screen-brief" class="screen hidden lobby-flow">
+      <div class="stage narrow dossier-block">
+        <p class="eyebrow" id="brief-kicker">DISTRICT YARD</p>
+        <h1 id="brief-title">TEAM ELIMINATION</h1>
+        <p id="brief-body" class="lede"></p>
+        <p class="eyebrow">Class 01</p>
+        <p id="brief-loadout"></p>
+        <div class="row">
+          <button type="button" class="ghost" data-act="brief-back">Back</button>
+          <button type="button" class="gold" id="brief-go" data-act="deploy-go">Deploy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-mbrief" class="screen hidden lobby-flow">
+      <div class="stage narrow dossier-block">
+        <p class="eyebrow" id="m-index">MISSION 01</p>
+        <h1 id="m-name">CONTACT DRILL</h1>
+        <p id="m-body" class="lede"></p>
+        <p class="eyebrow">What this drill is teaching</p>
+        <p id="m-lesson"></p>
+        <div class="row">
+          <button type="button" class="ghost" data-act="lobby-panel" data-panel="missions">Back</button>
+          <button type="button" class="gold" data-act="deploy-go">Deploy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-controls" class="screen hidden lobby-flow">
+      <div class="stage narrow dossier-block">
+        <p class="eyebrow">Keyboard and mouse</p>
+        <h1>CONTROLS</h1>
+        <ul class="keys">
+          <li><b>W A S D</b><span>Move</span></li>
+          <li><b>Mouse</b><span>Free look 360°</span></li>
+          <li><b>Left click</b><span>Fire</span></li>
+          <li><b>Right click</b><span>Aim down sights</span></li>
+          <li><b>R</b><span>Reload</span></li>
+          <li><b>Shift</b><span>Sprint</span></li>
+          <li><b>Esc</b><span>Pause</span></li>
+        </ul>
+        <button type="button" class="gold" data-act="controls-back">Back</button>
+      </div>
+    </section>
+
+    <section id="screen-aar" class="screen hidden lobby-flow">
+      <div class="stage narrow dossier-block">
+        <p class="eyebrow" id="aar-kicker">AFTER ACTION</p>
+        <h1 id="aar-result">VICTORY</h1>
+        <p id="aar-score" class="scorebig">0 — 0</p>
+        <ul class="stats">
+          <li><span>Neutralizations</span><b id="aar-elims">0</b></li>
+          <li><span>Times tagged</span><b id="aar-deaths">0</b></li>
+          <li><span>Accuracy</span><b id="aar-acc">0%</b></li>
+          <li><span>Best streak</span><b id="aar-streak">0</b></li>
+        </ul>
+        <p id="aar-xp" class="gold-text">+0 XP</p>
+        <p id="aar-rank" class="dim"></p>
+        <div class="xp"><span id="aar-xp-fill"></span></div>
+        <p class="eyebrow">Coach</p>
+        <p id="aar-lesson"></p>
+        <p id="aar-coach" class="dim"></p>
+        <button type="button" class="gold" data-act="aar-continue">Continue</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="hud" class="hidden">
+    <canvas id="minimap" width="180" height="180"></canvas>
+    <div id="map-name">DISTRICT YARD</div>
+    <div id="compass"><div id="compass-strip"></div><i></i></div>
+    <div id="scoreline">
+      <div><small id="cap-left">FRIENDLY</small><b id="score-left">0</b></div>
+      <div id="score-time">6:00</div>
+      <div><small id="cap-right">OPPOSITION</small><b id="score-right">0</b></div>
+    </div>
+    <div id="objective"></div>
+    <div id="flag-row" class="hidden"></div>
+    <ul id="killfeed"></ul>
+    <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
+    <div id="hitmarker"><b></b><b></b></div>
+    <div id="target-tag"></div>
+    <div id="hurt"></div>
+    <div id="dirhit"></div>
+    <div id="announce"></div>
+    <div id="countdown"></div>
+    <div id="toast"></div>
+    <div id="phone" class="hidden">
+      <p class="eyebrow">Incoming call</p>
+      <h3 id="phone-caller">DIME</h3>
+      <p id="phone-line"></p>
+      <div class="row">
+        <button type="button" class="gold" data-act="phone-yes">Y Accept</button>
+        <button type="button" class="ghost" data-act="phone-no">N Decline</button>
+      </div>
+    </div>
+    <div id="prompt"></div>
+    <div id="lower">
+      <div id="health">
+        <div id="hp-track"><span id="hp-fill"></span></div>
+        <b id="hp-num">100</b>
+      </div>
+      <div id="ammo">
+        <div id="reload-bar"><span></span></div>
+        <small id="fire-mode">AUTO</small>
+        <b id="mag">30</b>
+        <span id="reserve">90</span>
+        <em id="weap-name">M4 PLATFORM</em>
+      </div>
+    </div>
+    <div id="streaks"></div>
+    <div id="frag-count">FRAG 1</div>
+    <div id="death" class="hidden">
+      <p class="eyebrow">Neutralized</p>
+      <h2 id="death-by">HALE</h2>
+      <p id="death-weapon">M4</p>
+      <p id="death-tip"></p>
+      <p id="death-time">RESPAWN 4</p>
+    </div>
+    <div id="scoreboard" class="hidden">
+      <h3>SCOREBOARD</h3>
+      <div id="score-rows"></div>
+    </div>
+    <div id="pause" class="hidden">
+      <div class="pause-card">
+        <p class="eyebrow">Simulation paused</p>
+        <h2>HOLD</h2>
+        <button type="button" data-act="pause-resume">Resume</button>
+        <button type="button" data-act="pause-controls">Controls</button>
+        <button type="button" data-act="pause-quit">Quit to menu</button>
+      </div>
+    </div>
+    <div id="lock-hint" class="hidden">CLICK FOR FREE LOOK · MOUSE TURNS 360°</div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
