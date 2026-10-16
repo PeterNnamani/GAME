@@ -153,15 +153,55 @@
                   <span id="deploy-rank" class="panel-meta"></span>
                 </header>
                 <div class="cards play-cards">
-                  <button type="button" class="card on" data-act="mode-tdm">
+                  <button type="button" class="card on" data-act="mode-select" data-mode="tdm">
                     <span>01</span>
-                    <strong>TEAM ELIMINATION</strong>
-                    <em>First to 30. Six minutes. Shots ping the map. Scorestreaks at 3, 5, and 7.</em>
+                    <strong>TEAM DEATHMATCH</strong>
+                    <em>First to 30. Six minutes. Local AI. Scorestreaks at 3, 5, and 7.</em>
                   </button>
-                  <button type="button" class="card" data-act="mode-dom">
+                  <button type="button" class="card" data-act="mode-select" data-mode="dom">
                     <span>02</span>
                     <strong>DOMINATION</strong>
-                    <em>Flags A, B, and C score the round. Neutralizations do not. Hold what you can see.</em>
+                    <em>Flags A, B, and C score the round. Local AI. Neutralizations do not.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="quick">
+                    <span>03</span>
+                    <strong>QUICK PLAY</strong>
+                    <em>Instant random local combat mode. Not online matchmaking.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="ranked">
+                    <span>04</span>
+                    <strong>RANKED (LOCAL)</strong>
+                    <em>Local MMR ladder vs AI. Stricter TDM. Not a live online rank.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="snd">
+                    <span>05</span>
+                    <strong>SEARCH AND DESTROY</strong>
+                    <em>Plant/defend the charge at the site. No respawns. Local AI.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="extract">
+                    <span>06</span>
+                    <strong>EXTRACTION</strong>
+                    <em>Reach and hold the extract beacon under timer pressure. Local AI.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="coop">
+                    <span>07</span>
+                    <strong>COOPERATIVE OPS</strong>
+                    <em>You + AI allies clear waves. Local co-op simulation.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="survival">
+                    <span>08</span>
+                    <strong>SURVIVAL</strong>
+                    <em>One life. Survive to wave 8 against local AI.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="empire">
+                    <span>09</span>
+                    <strong>CRIMINAL EMPIRE</strong>
+                    <em>Capture and hold territory sites for empire score. Local AI.</em>
+                  </button>
+                  <button type="button" class="card" data-act="mode-select" data-mode="pursuit">
+                    <span>10</span>
+                    <strong>POLICE PURSUIT</strong>
+                    <em>Wanted chase vs police AI. Reach the evade point. Local sim.</em>
                   </button>
                 </div>
                 <div class="deploy-bar">
@@ -294,7 +334,7 @@
                     <h2>OPEN STREETS</h2>
                   </div>
                 </header>
-                <p class="lede">Set how long you are out. Once you are in, the phone rings. Accept and the job drops on the minimap. Any nearby car brakes when you step out — F kicks the driver.</p>
+                <p class="lede">Set how long you are out. The phone rings with a contact, then a briefing. Accept the mission to drop objectives on the minimap. Finish, take rewards, keep exploring. Nearby cars brake — F kicks the driver.</p>
                 <label>Session length <strong id="mins-val">15 MIN</strong>
                   <input id="opt-mins" type="range" min="5" max="60" step="5" value="15">
                 </label>
@@ -358,7 +398,8 @@
                   <li><b>G</b><span>Training frag</span></li>
                   <li><b>X</b><span>Airstrike, once it is armed</span></li>
                   <li><b>F</b><span>Range drill, or kick a driver and take the car</span></li>
-                  <li><b>Y / N</b><span>Accept or decline a phone job</span></li>
+                  <li><b>Y / N</b><span>Accept or decline an incoming call</span></li>
+          <li><b>Enter / N</b><span>Accept mission or not now from briefing</span></li>
                   <li><b>Tab</b><span>Scoreboard</span></li>
                   <li><b>Esc</b><span>Pause</span></li>
                 </ul>
@@ -484,13 +525,46 @@
     <div id="countdown"></div>
     <div id="toast"></div>
     <div id="phone" class="hidden">
-      <p class="eyebrow">Incoming call</p>
-      <h3 id="phone-caller">DIME</h3>
+      <div class="phone-top">
+        <div id="phone-portrait" class="phone-portrait" aria-hidden="true"></div>
+        <div>
+          <p class="eyebrow">Incoming call</p>
+          <h3 id="phone-caller">DIME</h3>
+          <p id="phone-timer" class="phone-timer"></p>
+        </div>
+      </div>
       <p id="phone-line"></p>
       <div class="row">
         <button type="button" class="gold" data-act="phone-yes">Y Accept</button>
         <button type="button" class="ghost" data-act="phone-no">N Decline</button>
       </div>
+    </div>
+    <div id="mission-brief" class="hidden">
+      <p class="eyebrow" id="mb-kicker">MISSION BRIEFING</p>
+      <h2 id="mb-name">JOB</h2>
+      <p id="mb-location" class="dim"></p>
+      <p id="mb-body"></p>
+      <ul id="mb-objectives"></ul>
+      <p id="mb-optional" class="dim"></p>
+      <div class="mb-meta">
+        <span id="mb-diff"></span>
+        <span id="mb-rewards"></span>
+      </div>
+      <div class="row">
+        <button type="button" class="gold" data-act="mission-accept">Accept Mission</button>
+        <button type="button" class="ghost" data-act="mission-defer">Not Now</button>
+      </div>
+      <p class="hint">Enter accept · N not now</p>
+    </div>
+    <div id="mission-results" class="hidden">
+      <p class="eyebrow">MISSION COMPLETE</p>
+      <h2 id="mr-name">JOB</h2>
+      <p id="mr-outcome" class="gold-text"></p>
+      <ul id="mr-objectives"></ul>
+      <p id="mr-rewards" class="gold-text"></p>
+      <p id="mr-progress" class="dim"></p>
+      <button type="button" class="gold" data-act="mission-continue">Continue Exploring</button>
+      <p class="hint">Enter to continue</p>
     </div>
     <div id="prompt"></div>
     <div id="lower">

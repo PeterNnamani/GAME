@@ -2,7 +2,7 @@ const KEY = 'frontline-academy-v1';
 
 export function defaultSave() {
   return {
-    v: 2,
+    v: 3,
     level: 1,
     xpBank: 0,
     elims: 0,
@@ -13,9 +13,13 @@ export function defaultSave() {
     hits: 0,
     cp: 12450,
     cash: 48320,
+    mmr: 1000,
+    rankedMatches: 0,
+    rankedWins: 0,
     callsign: '',
     loggedIn: false,
     missions: {},
+    streetJobs: {},
     intel: [],
     loadout: { primary: 'carbine', secondary: 'pistol', perk: 'lightweight', lethal: 'frag' },
     outfit: 'operator',

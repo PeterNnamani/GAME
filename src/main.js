@@ -7,6 +7,9 @@ import {
   WEAPONS, PERKS, LETHALS, OUTFITS, VEHICLES, MISSIONS, INTEL, MODE_LESSONS,
   rankFor, xpToAdvance, grantXp, coachReport, missionUnlocked, intelUnlocked,
 } from './catalog.js';
+import {
+  MODE_TITLES, MODE_BLURBS, pickQuickMode, applyRankedMmr, RANKED,
+} from './modes/index.js';
 
 const canvas = document.getElementById('view');
 const audio = createAudio();
@@ -279,7 +282,12 @@ function renderMeta() {
   const cash = $('cash-val');
   if (cash) cash.textContent = `$ ${Number(save.cash || 0).toLocaleString()}`;
   const deployRank = $('deploy-rank');
-  if (deployRank) deployRank.textContent = `${rankFor(save.level)} · LV ${save.level}`;
+  if (deployRank) {
+    const mmr = Number.isFinite(save.mmr) ? save.mmr : RANKED.baseMmr;
+    deployRank.textContent = selectedMode === 'ranked'
+      ? `LOCAL MMR ${mmr}`
+      : `${rankFor(save.level)} · LV ${save.level}`;
+  }
   const deployClass = $('deploy-class');
   if (deployClass) deployClass.textContent = classLabel();
   applyOperatorLook();
@@ -290,6 +298,7 @@ function enterLobby(callsign) {
   save.loggedIn = true;
   if (!save.cp) save.cp = 12450;
   if (!save.cash) save.cash = 48320;
+  if (!Number.isFinite(save.mmr)) save.mmr = RANKED.baseMmr;
   if (!save.outfit) save.outfit = 'operator';
   if (!save.vehicle) save.vehicle = 'phantom';
   writeSave(save);
@@ -399,22 +408,35 @@ function openBrief(mode) {
   pendingMode = mode;
   pendingMission = null;
   if (mode !== 'streets') briefBack = mode === 'range' ? briefBack : 'deploy';
-  const titles = { tdm: 'TEAM ELIMINATION', dom: 'DOMINATION', range: 'FIRING RANGE', streets: 'OPEN STREETS' };
   $('brief-kicker').textContent = mode === 'streets' ? 'UNDERWORLD' : mode === 'range' ? 'ZEROING BAY' : 'DISTRICT YARD';
-  $('brief-title').textContent = titles[mode];
+  $('brief-title').textContent = MODE_TITLES[mode] || mode.toUpperCase();
   $('brief-body').textContent = mode === 'streets'
-    ? `Third-person open streets for ${pendingMinutes} minutes. Your operator is on foot with an over-the-shoulder camera. The phone rings — accept and the job drops on the minimap. Close on traffic, then F jacks the car (garage handling applies). Space handbrakes.`
-    : MODE_LESSONS[mode];
+    ? `Third-person open streets for ${pendingMinutes} minutes. When the phone rings, accept to open a mission briefing. Accept the mission to activate objectives and markers. Finish the job, collect rewards, then keep exploring. F jacks a braking car; Space handbrakes.`
+    : (MODE_LESSONS[mode] || MODE_BLURBS[mode] || '');
   $('brief-loadout').textContent = classLabel();
   $('brief-go').textContent = mode === 'streets' ? 'Hit the streets' : 'Deploy';
   showScreen('brief');
+}
+
+function resolveDeployMode() {
+  if (selectedMode === 'quick') {
+    const rolled = pickQuickMode();
+    return rolled;
+  }
+  return selectedMode;
 }
 
 function startSearch() {
   showScreen('search');
   const roster = $('roster');
   roster.innerHTML = '';
-  $('search-state').textContent = 'SEARCHING FOR A SIMULATION';
+  const deployMode = resolveDeployMode();
+  pendingMode = deployMode;
+  $('search-state').textContent = selectedMode === 'quick'
+    ? `QUICK PLAY → ${MODE_TITLES[deployMode] || deployMode.toUpperCase()}`
+    : selectedMode === 'ranked'
+      ? 'LOCAL RANKED SIMULATION'
+      : 'SEARCHING FOR A SIMULATION';
   const names = ['CADET-1  ·  YOU', 'RIVERA', 'OKONKWO', 'PETROV', 'HALE', 'VOSS', 'BERG', 'QUINN'];
   let i = 0;
   const tick = () => {
@@ -426,8 +448,8 @@ function startSearch() {
       $('search-count').textContent = `${i}/8`;
       searchTimer = window.setTimeout(tick, 360);
     } else {
-      $('search-state').textContent = 'SIMULATION LOCKED';
-      searchTimer = window.setTimeout(() => openBrief(selectedMode), 650);
+      $('search-state').textContent = 'LOCAL SIMULATION LOCKED';
+      searchTimer = window.setTimeout(() => openBrief(pendingMode), 650);
     }
   };
   tick();
@@ -477,9 +499,10 @@ function showAAR(event) {
   const stats = event.stats;
   let xp = 0;
   if (event.mode === 'streets') {
-    xp = 160 + (stats.jobsDone || 0) * 220 + stats.elims * 24 + (stats.carsJacked || 0) * 40;
-    save.cash = (save.cash || 0) + 800 + (stats.jobsDone || 0) * 1200;
-    save.cp = (save.cp || 0) + 40 + (stats.jobsDone || 0) * 25;
+    // Per-job XP/cash/CP already applied on mission results during the session.
+    xp = 100 + stats.elims * 24 + (stats.carsJacked || 0) * 40 + (stats.jobsDone || 0) * 40;
+    save.cash = (save.cash || 0) + 400;
+    save.cp = (save.cp || 0) + 20;
   }
   else if (event.mode === 'campaign') xp = event.result === 'win' ? 520 : 160;
   else if (event.mode !== 'range') {
@@ -493,15 +516,21 @@ function showAAR(event) {
   save.shots += stats.shots;
   save.hits += stats.hits;
   if (event.result === 'win') save.wins += 1;
-  if (event.mode === 'tdm') rememberIntel('streaks');
-  if (event.mode === 'dom') rememberIntel('flags');
+  if (event.mode === 'tdm' || event.mode === 'ranked') rememberIntel('streaks');
+  if (event.mode === 'dom' || event.mode === 'empire') rememberIntel('flags');
   if (event.mode === 'campaign' && pendingMission) {
     if (event.result === 'win') save.missions[pendingMission.id] = 'win';
     else if (save.missions[pendingMission.id] !== 'win') save.missions[pendingMission.id] = 'loss';
     if (event.result === 'win') rememberIntel(pendingMission.intel);
   }
+  let mmrLine = '';
+  if (event.mode === 'ranked') {
+    const rating = applyRankedMmr(save, event.result);
+    const sign = rating.delta >= 0 ? '+' : '';
+    mmrLine = `LOCAL MMR ${rating.previous} → ${rating.mmr} (${sign}${rating.delta})`;
+  }
   writeSave(save);
-  $('aar-kicker').textContent = event.mode === 'streets' ? 'STREET DEBRIEF' : event.mode === 'campaign' ? 'MISSION DEBRIEF' : 'AFTER ACTION';
+  $('aar-kicker').textContent = event.mode === 'streets' ? 'STREET DEBRIEF' : event.mode === 'campaign' ? 'MISSION DEBRIEF' : event.mode === 'ranked' ? 'RANKED DEBRIEF (LOCAL)' : 'AFTER ACTION';
   const result = $('aar-result');
   result.textContent = event.mode === 'streets' ? 'SESSION COMPLETE' : event.result === 'win' ? 'VICTORY' : event.result === 'draw' ? 'DRAW' : 'DEFEAT';
   result.className = event.mode === 'streets' ? 'win' : event.result;
@@ -513,10 +542,13 @@ function showAAR(event) {
   $('aar-acc').textContent = stats.shots ? `${Math.round((stats.hits / stats.shots) * 100)}%` : '—';
   $('aar-streak').textContent = String(stats.streakMax);
   $('aar-xp').textContent = `+${xp} XP`;
-  $('aar-rank').textContent = gained > 0 ? `PROMOTED · ${rankFor(save.level)} · LEVEL ${save.level}` : `${rankFor(save.level)} · LEVEL ${save.level}`;
+  $('aar-rank').textContent = mmrLine
+    || (gained > 0 ? `PROMOTED · ${rankFor(save.level)} · LEVEL ${save.level}` : `${rankFor(save.level)} · LEVEL ${save.level}`);
   $('aar-xp-fill').style.width = `${Math.min(100, (save.xpBank / xpToAdvance(save.level)) * 100)}%`;
   $('aar-lesson').textContent = event.mode === 'campaign' && pendingMission ? pendingMission.lesson : stats.objective;
-  $('aar-coach').textContent = coachReport(stats);
+  $('aar-coach').textContent = event.mode === 'ranked'
+    ? `${coachReport(stats)} Local MMR only — this was not an online ranked match.`
+    : coachReport(stats);
   showScreen('aar');
 }
 
@@ -530,6 +562,81 @@ function pushFeed(e) {
   window.setTimeout(() => li.remove(), 5200);
 }
 
+let rewardedKeys = new Set();
+
+function applyMissionRewards(results) {
+  if (!results?.id) return;
+  const completes = save.streetJobs?.[results.id]?.completes || 0;
+  const key = `${results.id}:${completes}:${results.message}`;
+  if (rewardedKeys.has(key)) return;
+  rewardedKeys.add(key);
+  const r = results.rewards || {};
+  const xp = Number(r.xp) || 0;
+  if (xp) grantXp(save, xp);
+  save.cash = (save.cash || 0) + (Number(r.cash) || 0);
+  save.cp = (save.cp || 0) + (Number(r.cp) || 0);
+  if (!save.streetJobs) save.streetJobs = {};
+  const prev = save.streetJobs[results.id] || { completes: 0 };
+  save.streetJobs[results.id] = {
+    completes: (prev.completes || 0) + 1,
+    lastOutcome: results.outcome || 'success',
+    name: results.name,
+  };
+  writeSave(save);
+  renderMeta();
+}
+
+function showMissionBrief(call) {
+  if (!call) return;
+  const panel = $('mission-brief');
+  panel.classList.remove('hidden');
+  $('mission-results').classList.add('hidden');
+  $('mb-kicker').textContent = (call.caller || 'CONTACT').toUpperCase();
+  $('mb-name').textContent = call.name || 'CONTRACT';
+  $('mb-location').textContent = call.location || '';
+  $('mb-body').textContent = call.briefing || call.dialogue || call.line || '';
+  $('mb-objectives').innerHTML = (call.objectives || [])
+    .map((o) => `<li>${o.text}</li>`)
+    .join('');
+  const opt = (call.optional || []).map((o) => o.text).filter(Boolean);
+  $('mb-optional').textContent = opt.length ? `Optional: ${opt.join(' · ')}` : '';
+  $('mb-diff').textContent = call.difficulty ? `DIFFICULTY  ${call.difficulty}` : '';
+  const rw = call.rewards || {};
+  $('mb-rewards').textContent = [
+    rw.xp ? `+${rw.xp} XP` : '',
+    rw.cash ? `$${rw.cash}` : '',
+    rw.cp ? `${rw.cp} CP` : '',
+  ].filter(Boolean).join('  ·  ');
+}
+
+function showMissionResults(results) {
+  if (!results) return;
+  $('mission-brief').classList.add('hidden');
+  const panel = $('mission-results');
+  panel.classList.remove('hidden');
+  $('mr-name').textContent = results.name || 'CONTRACT';
+  $('mr-outcome').textContent = results.message || 'Objective complete';
+  $('mr-objectives').innerHTML = (results.objectives || [])
+    .map((o) => `<li class="${o.done ? 'done' : ''}">${o.text}${o.done ? ' — DONE' : ''}</li>`)
+    .join('');
+  const rw = results.rewards || {};
+  $('mr-rewards').textContent = [
+    rw.xp ? `+${rw.xp} XP` : '',
+    rw.cash ? `+$${rw.cash}` : '',
+    rw.cp ? `+${rw.cp} CP` : '',
+  ].filter(Boolean).join('  ·  ') || 'Rewards applied';
+  const record = save.streetJobs?.[results.id];
+  $('mr-progress').textContent = record
+    ? `Street record · ${record.completes} clear${record.completes === 1 ? '' : 's'} on this contract`
+    : 'Street record updated';
+}
+
+function clearMissionUi() {
+  $('mission-brief')?.classList.add('hidden');
+  $('mission-results')?.classList.add('hidden');
+  audio.ringStop();
+}
+
 function handleEvent(e) {
   if (e.type === 'sfx' && audio[e.name]) audio[e.name](e.kind);
   if (e.type === 'feed') pushFeed(e);
@@ -539,7 +646,19 @@ function handleEvent(e) {
     window.clearTimeout(hitTimer);
     hitTimer = window.setTimeout(() => hitmarker.classList.remove('on', 'kill'), 90);
   }
-  if (e.type === 'end') showAAR(e);
+  if (e.type === 'end') {
+    clearMissionUi();
+    showAAR(e);
+  }
+  if (e.type === 'mission-notice') {
+    // toast already set by engine; keep soft signal only
+  }
+  if (e.type === 'mission-briefing') showMissionBrief(e.call);
+  if (e.type === 'mission-results') {
+    applyMissionRewards(e.results);
+    showMissionResults(e.results);
+  }
+  if (e.type === 'mission-clear-ui' || e.type === 'mission-active') clearMissionUi();
   if (e.type === 'drill-end') {
     const xp = 120 + e.hits * 22;
     const gained = grantXp(save, xp);
@@ -630,8 +749,20 @@ function updateHud(state) {
   if (state.phone) {
     phone.classList.remove('hidden');
     $('phone-caller').textContent = state.phone.caller;
-    $('phone-line').textContent = state.phone.line;
+    $('phone-line').textContent = state.phone.dialogue || state.phone.line || '';
+    const timer = $('phone-timer');
+    if (timer) timer.textContent = state.phone.ringT != null
+      ? `RINGING  ${Math.max(0, Math.ceil(state.phone.ringT))}s`
+      : 'RINGING';
   } else phone.classList.add('hidden');
+  const brief = $('mission-brief');
+  const results = $('mission-results');
+  if (state.briefing) {
+    if (brief.classList.contains('hidden')) showMissionBrief(state.briefing);
+  } else if (brief && !state.missionResults) brief.classList.add('hidden');
+  if (state.missionResults) {
+    if (results.classList.contains('hidden')) showMissionResults(state.missionResults);
+  } else if (results && !state.briefing) results.classList.add('hidden');
   $('hp-fill').style.width = `${Math.max(0, Math.min(100, state.hp))}%`;
   $('hp-fill').style.background = state.hp < 35 ? '#ff5a42' : '#8dcc7a';
   $('hp-num').textContent = String(Math.ceil(state.hp));
@@ -750,10 +881,11 @@ document.body.addEventListener('click', (e) => {
       showMatch();
       pauseEl.classList.remove('hidden');
     } else openLobbyPanel('home');
-  } else if (act === 'mode-tdm' || act === 'mode-dom') {
-    selectedMode = act === 'mode-tdm' ? 'tdm' : 'dom';
+  } else if (act === 'mode-select') {
+    selectedMode = el.dataset.mode || 'tdm';
     document.querySelectorAll('#panel-play .card').forEach((card) => card.classList.remove('on'));
     el.classList.add('on');
+    renderMeta();
   } else if (act === 'find-match') startSearch();
   else if (act === 'cancel-search') cancelSearch();
   else if (act === 'brief-back') {
@@ -783,6 +915,9 @@ document.body.addEventListener('click', (e) => {
     applyOperatorLook();
   } else if (act === 'phone-yes') engine.acceptCall();
   else if (act === 'phone-no') engine.declineCall();
+  else if (act === 'mission-accept') engine.acceptMission();
+  else if (act === 'mission-defer') engine.deferMission();
+  else if (act === 'mission-continue') engine.dismissMissionResults();
   else if (act === 'deploy-go') deploy();
   else if (act === 'pause-resume') canvas.requestPointerLock();
   else if (act === 'pause-controls') {
@@ -887,6 +1022,7 @@ function frame(now) {
   last = now;
   engine.update(dt);
   engine.consumeEvents().forEach(handleEvent);
+  audio.updateRing(dt);
   if (engine.inMatch()) updateHud(engine.getHud());
   requestAnimationFrame(frame);
 }

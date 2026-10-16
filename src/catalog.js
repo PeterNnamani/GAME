@@ -319,6 +319,92 @@ export const MISSIONS = [
     objectives: [{ type: 'elims', count: 8, text: 'Neutralize 8 hostiles before time expires' }],
     intel: 'waves',
   },
+  {
+    id: 'breach',
+    index: '04',
+    name: 'COMPOUND BREACH',
+    enemy: 7,
+    ally: 2,
+    respawn: false,
+    time: 270,
+    need: 0,
+    briefing:
+      'Hard entry on the north compound. Clear every hostile. No respawns — each life is the drill. Use your fireteam as bait, not as a crutch.',
+    lesson:
+      'Entry is not a sprint. Breach from cover, take the first room, then expand. Dying on the threshold teaches nothing but greed.',
+    objectives: [{ type: 'clear', text: 'Clear the compound force' }],
+    intel: 'lanes',
+  },
+  {
+    id: 'courier',
+    index: '05',
+    name: 'COURIER LANE',
+    enemy: 5,
+    ally: 1,
+    respawn: false,
+    time: 210,
+    need: 0,
+    briefing:
+      'Reach the east warehouse marker through contested lanes, then clear what remains. The marker is the job — fights on the way are optional tax.',
+    lesson:
+      'Objectives create routes. If the marker is east, do not invent a north tour. Move with purpose.',
+    objectives: [
+      { type: 'reach', x: 30, z: 0, radius: 3.6, text: 'Reach the east warehouse' },
+      { type: 'clear', text: 'Clear remaining opposition' },
+    ],
+    intel: 'flank',
+  },
+  {
+    id: 'nightwatch',
+    index: '06',
+    name: 'NIGHTWATCH',
+    enemy: 5,
+    ally: 2,
+    respawn: true,
+    time: 150,
+    need: 10,
+    briefing:
+      'Night drill. Hold the yard for two and a half minutes. You need 10 personal neutralizations while waves recycle.',
+    lesson:
+      'Night or day, the same rule: after you shoot, the yard knows where you are. Relocate or die in place.',
+    objectives: [{ type: 'elims', count: 10, text: 'Neutralize 10 hostiles before time expires' }],
+    intel: 'waves',
+  },
+  {
+    id: 'crossfire',
+    index: '07',
+    name: 'CROSSFIRE DRILL',
+    enemy: 6,
+    ally: 2,
+    respawn: false,
+    time: 240,
+    need: 0,
+    briefing:
+      'Opposition owns both flanks. Clear the yard without walking the open center. Use buildings as doors, not decoration.',
+    lesson:
+      'Crossfire is two angles that both see you. Fix one angle at a time. Never gift both.',
+    objectives: [{ type: 'clear', text: 'Neutralize the crossfire force' }],
+    intel: 'lanes',
+  },
+  {
+    id: 'exfil',
+    index: '08',
+    name: 'EXFIL MARK',
+    enemy: 6,
+    ally: 2,
+    respawn: false,
+    time: 200,
+    need: 0,
+    briefing:
+      'Fight to the north extract marker, then clear remaining hostiles. The mark is your ticket out — standing in the open celebrating is how you stay.',
+    lesson:
+      'Extraction is not the end of threat. Arrive, clear, then leave the angle that can still see you.',
+    objectives: [
+      { type: 'reach', x: 0, z: -28, radius: 3.8, text: 'Reach the north extract mark' },
+      { type: 'clear', text: 'Clear remaining hostiles' },
+    ],
+    intel: 'flank',
+  },
 ];
 
 export const INTEL = [
@@ -396,10 +482,19 @@ export const DEATH_TIPS = [
 ];
 
 export const MODE_LESSONS = {
-  tdm: 'Team elimination. First side to 30, or the higher score when time expires. Gunfire pings the minimap. A UAV shows the rest.',
-  dom: 'Three flags. Stand in the ring to capture. Each flag your side holds scores every second. Kills do not win this mode. Flags do.',
+  tdm: 'Team elimination against local AI. First side to 30, or the higher score when time expires. Gunfire pings the minimap. A UAV shows the rest.',
+  dom: 'Three flags against local AI. Stand in the ring to capture. Each flag your side holds scores every second. Kills do not win this mode. Flags do.',
+  quick: 'Instant local playlist roll. One random combat mode launches against AI. This is not online matchmaking.',
+  ranked: 'Local ranked ladder stored in your save. Stricter team elimination (first to 20, four minutes) against AI. MMR moves after the match — not a live online rank.',
+  snd: 'Search and Destroy vs local AI. Plant the charge at the marked site and protect it, or wipe the defense. No respawns.',
+  extract: 'Reach the extract beacon and hold it under fire. Local AI pressure and a hard timer. Survive the hold to win.',
+  coop: 'Cooperative operations: you plus AI allies clear successive waves. Local simulation — not networked multiplayer.',
+  survival: 'Wave survival on District Yard. One life. Reach wave 8 against local AI to win.',
+  empire: 'Criminal Empire territory control. Capture and hold sites for empire score against local AI crews.',
+  pursuit: 'Police Pursuit wanted chase. Evade meter, aggressive police AI, and an evade point. Local simulation — not online.',
+  campaign: 'Story campaign drills on District Yard. Sequential missions with real objectives and lessons.',
   range: 'This is a live range with simulated rounds. The bench is the firing line. Call your distance, then fire. Press F at the panel to start a pop-up drill.',
-  streets: 'Third-person open streets. Your operator walks the district with over-the-shoulder aim. The phone rings with a job — accept for a minimap marker. Traffic brakes when you close in; F jacks the car. Garage vehicle stats change how it drives.',
+  streets: 'Third-person open streets. Phone calls open a briefing before the mission activates. Complete objectives for rewards, then keep exploring. Traffic brakes when you close in; F jacks the car. Garage vehicle stats change how it drives.',
 };
 
 export function rankFor(level) {

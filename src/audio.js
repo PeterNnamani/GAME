@@ -4,6 +4,8 @@ export function createAudio() {
   let noise = null;
   let droneNodes = [];
   let volume = 0.55;
+  let ringTimer = 0;
+  let ringing = false;
 
   function ensure() {
     if (!ctx) {
@@ -104,6 +106,29 @@ export function createAudio() {
     uav() {
       burst(660, 0.14, 'sine', 0.04, 880);
       burst(990, 0.18, 'sine', 0.03, 990);
+    },
+    ringPulse() {
+      burst(880, 0.09, 'sine', 0.05, 1180);
+      burst(660, 0.12, 'triangle', 0.035, 880);
+      burst(440, 0.08, 'square', 0.02, 520);
+    },
+    ringStart() {
+      if (!ensure()) return;
+      ringing = true;
+      this.ringPulse();
+    },
+    ringStop() {
+      ringing = false;
+      ringTimer = 0;
+    },
+    /** Call from the main loop while a phone call is ringing. */
+    updateRing(dt) {
+      if (!ringing) return;
+      ringTimer -= dt;
+      if (ringTimer <= 0) {
+        ringTimer = 0.85;
+        this.ringPulse();
+      }
     },
     step() {
       noiseHit(0.05, 0.035, 220);

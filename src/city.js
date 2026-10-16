@@ -3,6 +3,8 @@ import { createMaterials } from './world.js';
 import { createHuman } from './humans.js';
 import { realism, part } from './realism.js';
 
+export { STREET_JOBS } from './missions/definitions.js';
+
 export const CITY_LAYOUT = {
   ring: [
     { x: -36, z: 32 },
@@ -38,63 +40,6 @@ export const CITY_LAYOUT = {
     { x: 36, z: -48, look: 'hostile' },
   ],
 };
-
-export const STREET_JOBS = [
-  {
-    id: 'ghetto',
-    caller: 'DIME',
-    line: 'East block is hot. Clear the ghetto corner.',
-    x: 58,
-    z: 8,
-    radius: 16,
-    kind: 'clear',
-    look: 'gang',
-    squad: [
-      { x: 56, z: 14 },
-      { x: 66, z: 12 },
-      { x: 54, z: -16 },
-      { x: 66, z: -16 },
-    ],
-  },
-  {
-    id: 'docks',
-    caller: 'KING',
-    line: 'Military is holding the north dock. Clear the yard.',
-    x: 0,
-    z: -56,
-    radius: 14,
-    kind: 'clear',
-    look: 'hostile',
-    squad: [
-      { x: 0, z: -54 },
-      { x: -8, z: -60 },
-      { x: 8, z: -58 },
-      { x: 0, z: -64 },
-    ],
-  },
-  {
-    id: 'bush',
-    caller: 'NIA',
-    line: 'Bring any car to the bush line. Kick the driver if you have to.',
-    x: -58,
-    z: 2,
-    radius: 7,
-    kind: 'deliver',
-    look: 'civilian',
-    squad: [],
-  },
-  {
-    id: 'plaza',
-    caller: 'SWITCH',
-    line: 'Meet under the billboard on the main street.',
-    x: 0,
-    z: 26,
-    radius: 6,
-    kind: 'reach',
-    look: 'civilian',
-    squad: [],
-  },
-];
 
 const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 16);
 wheelGeo.rotateZ(Math.PI / 2);

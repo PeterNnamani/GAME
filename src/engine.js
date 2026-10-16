@@ -1,15 +1,30 @@
 import * as THREE from 'three';
 import { buildRange, buildYard } from './world.js';
-import { buildCity, createTrafficCar, STREET_JOBS, CITY_LAYOUT } from './city.js';
+import { buildCity, createTrafficCar, CITY_LAYOUT } from './city.js';
 import { createHuman, attachHands } from './humans.js';
 import { buildDetailedViewmodel } from './realism.js';
 import { DEATH_TIPS } from './catalog.js';
+import { STREET_JOBS } from './missions/definitions.js';
+import { createMissionController, MissionPhase } from './missions/missionController.js';
+import {
+  RANKED,
+  usesYardFlags,
+  isCombatScoreMode,
+  mapKindForMode,
+  MODE_TITLES,
+} from './modes/index.js';
 
 const STAND = 1.72;
 const CROUCH = 1.02;
 const RADIUS = 0.36;
 const TDM_LIMIT = 30;
 const DOM_LIMIT = 100;
+const EMPIRE_LIMIT = 75;
+const EXTRACT_HOLD = 4.5;
+const EVADE_HOLD = 5;
+const SND_PLANT = 3.6;
+const SND_DEFUSE = 4.2;
+const SND_FUSE = 42;
 const ALLY_NAMES = ['RIVERA', 'OKONKWO', 'PETROV', 'WALSH', 'CHEN'];
 const ENEMY_NAMES = ['HALE', 'VOSS', 'BERG', 'QUINN', 'DIAZ', 'SHAW', 'MOSS', 'KEEN'];
 const GANG_NAMES = ['ROC', 'DIME', 'LEX', 'VY', 'NOYA', 'KASH', 'JUNE', 'MICA'];
@@ -171,15 +186,12 @@ export function createEngine(canvas) {
   let scoreAcc = 0;
   let uavT = 0;
   let respawnOn = true;
+  let botRespawnOn = true;
   let mission = null;
   let cars = [];
   let driving = null;
   let jackTarget = null;
-  let phone = null;
-  let phoneT = 8;
-  let callIndex = 0;
-  let job = null;
-  let jobsDone = 0;
+  const missions = createMissionController(STREET_JOBS);
   let carsJacked = 0;
   let flee = [];
   let objectives = [];
@@ -189,6 +201,9 @@ export function createEngine(canvas) {
   let events = [];
   let bots = [];
   let nextId = 1;
+  /** Mode-specific round state (bomb, extract, waves, wanted, etc.). */
+  let round = null;
+  let scoreLimit = TDM_LIMIT;
   let grenades = [];
   let blasts = [];
   let tracers = [];
@@ -532,11 +547,17 @@ export function createEngine(canvas) {
     if (!wps.length) return;
     const start = nearestNode(bot.x, bot.z);
     let goal = Math.floor(Math.random() * wps.length);
-    if (mode === 'dom' && world.flags.length && Math.random() < 0.72) {
+    if ((mode === 'dom' || mode === 'empire') && world.flags.length && Math.random() < 0.72) {
       const open = world.flags.filter((f) => f.owner !== bot.team);
       const pool = open.length ? open : world.flags;
       const f = pool[Math.floor(Math.random() * pool.length)];
       goal = nearestNode(f.x, f.z);
+    } else if (mode === 'snd' && round?.site && Math.random() < 0.7) {
+      goal = nearestNode(round.site.x, round.site.z);
+    } else if (mode === 'extract' && round?.extract && bot.team === 'enemy' && Math.random() < 0.55) {
+      goal = nearestNode(round.extract.x, round.extract.z);
+    } else if (mode === 'pursuit' && bot.team === 'enemy') {
+      goal = nearestNode(player.pos.x, player.pos.z);
     } else if (bot.home) {
       const radius = mode === 'streets' ? 7 : 12;
       goal = nearestNode(
@@ -835,15 +856,19 @@ export function createEngine(canvas) {
     bot.deaths += 1;
     bot.group.visible = false;
     bot.focus = null;
-    if (respawnOn) bot.respawnIn = 4.4;
+    if (botRespawnOn) bot.respawnIn = 4.4;
     const killerTeam = spec.team;
-    if (mode === 'tdm') {
+    if (isCombatScoreMode(mode)) {
       if (bot.team === 'enemy') allyScore += 1;
       else enemyScore += 1;
     }
     if (spec.player) {
       player.elims += 1;
       player.streak += 1;
+      if (mode === 'pursuit' && round) {
+        round.wanted = Math.min(100, (round.wanted || 0) + 14);
+        announce(`WANTED ${Math.round(round.wanted)}`);
+      }
       player.streakMax = Math.max(player.streakMax, player.streak);
       if (player.multiT > 0) player.multi += 1;
       else player.multi = 1;
@@ -907,7 +932,7 @@ export function createEngine(canvas) {
     player.respawnIn = 4.2;
     const tip = DEATH_TIPS[Math.floor(Math.random() * DEATH_TIPS.length)];
     player.death = { by: name || 'SIM-ROUND', weapon: weapon || 'SIM-ROUND', tip };
-    if (mode === 'tdm') enemyScore += 1;
+    if (isCombatScoreMode(mode)) enemyScore += 1;
     const killer = bots.find((b) => b.name === name && b.alive);
     spec = killer
       ? { id: killer.id, x: killer.x, z: killer.z, yaw: killer.yaw }
@@ -1161,7 +1186,7 @@ export function createEngine(canvas) {
 
   function updateBot(bot, dt) {
     if (!bot.alive) {
-      if (respawnOn) {
+      if (botRespawnOn) {
         bot.respawnIn -= dt;
         if (bot.respawnIn <= 0) {
           const spot = takeSpawn(bot.team);
@@ -1509,54 +1534,90 @@ export function createEngine(canvas) {
     camera.lookAt(_look);
   }
 
+  function handleMissionEvent(ev) {
+    if (!ev) return;
+    if (ev.type === 'notice') {
+      toast(ev.body || ev.title || 'New contact');
+      events.push({ type: 'mission-notice', title: ev.title, body: ev.body });
+    } else if (ev.type === 'ring') {
+      announce('INCOMING CALL');
+      events.push({ type: 'sfx', name: 'ringStart' });
+      events.push({ type: 'mission-ring', call: ev.call });
+    } else if (ev.type === 'briefing') {
+      events.push({ type: 'sfx', name: 'ringStop' });
+      events.push({ type: 'mission-briefing', call: ev.call });
+      announce(ev.call?.caller || 'CONTACT');
+      toast(ev.call?.dialogue || ev.call?.line || '');
+    } else if (ev.type === 'declined' || ev.type === 'deferred') {
+      events.push({ type: 'sfx', name: 'ringStop' });
+      toast(ev.type === 'deferred' ? 'Maybe later. Another contact will ring.' : 'Declined. Another contact will ring.');
+      events.push({ type: 'mission-clear-ui' });
+    } else if (ev.type === 'activate') {
+      const job = ev.job;
+      const tracked = [];
+      (job.squad || []).forEach((p, i) => {
+        const bot = dropBot('enemy', missions.getJobsDone() * 4 + i, job.look, null, p.x, p.z);
+        tracked.push(bot.id);
+      });
+      missions.setTracked(tracked);
+      announce('MISSION ACTIVE');
+      toast(job.line);
+      sfx('uav');
+      events.push({ type: 'mission-active', job: { id: job.id, name: job.name } });
+    } else if (ev.type === 'results') {
+      announce(ev.results?.message || 'JOB COMPLETE');
+      sfx('uav');
+      events.push({ type: 'mission-results', results: ev.results });
+    } else if (ev.type === 'explore') {
+      toast('Back on the streets. Another call will come.');
+      events.push({ type: 'mission-clear-ui' });
+    }
+  }
+
   function acceptCall() {
-    if (!phone || mode !== 'streets' || phase !== 'live') return;
-    const call = phone;
-    phone = null;
-    callIndex = (callIndex + 1) % STREET_JOBS.length;
-    job = { ...call, done: false, visited: false, tracked: [] };
-    call.squad.forEach((p, i) => {
-      const bot = dropBot('enemy', jobsDone * 4 + i, call.look, null, p.x, p.z);
-      job.tracked.push(bot.id);
-    });
-    announce('JOB ACCEPTED');
-    toast(call.line);
-    sfx('uav');
+    if (mode !== 'streets' || phase !== 'live') return;
+    handleMissionEvent(missions.acceptRing());
   }
 
   function declineCall() {
-    if (!phone || mode !== 'streets') return;
-    phone = null;
-    callIndex = (callIndex + 1) % STREET_JOBS.length;
-    phoneT = 7;
-    toast('Declined. Another contact will ring.');
+    if (mode !== 'streets') return;
+    handleMissionEvent(missions.declineRing('declined'));
+  }
+
+  function acceptMission() {
+    if (mode !== 'streets' || phase !== 'live') return;
+    handleMissionEvent(missions.acceptMission());
+  }
+
+  function deferMission() {
+    if (mode !== 'streets') return;
+    handleMissionEvent(missions.deferMission());
+  }
+
+  function dismissMissionResults() {
+    if (mode !== 'streets') return;
+    handleMissionEvent(missions.dismissResults());
   }
 
   function finishJob(msg) {
+    const job = missions.getJob();
     if (!job || job.done) return;
-    job.done = true;
-    jobsDone += 1;
-    announce(msg);
-    sfx('uav');
-    job = null;
-    phoneT = 14;
+    const objectivesDone = (job.objectives || [])
+      .filter((o) => o.type === job.kind || o.done)
+      .map((o) => o.id);
+    handleMissionEvent(missions.completeJob(msg, { objectivesDone }));
   }
 
   function updateStreets(dt) {
     if (mode !== 'streets' || phase !== 'live' || ended || ending) return;
-    if (!phone && !job) {
-      phoneT -= dt;
-      if (phoneT <= 0) {
-        const call = STREET_JOBS[callIndex % STREET_JOBS.length];
-        phone = { ...call };
-        announce('INCOMING CALL');
-        sfx('uav');
-      }
+    if (!missions.isUiBlocking()) {
+      handleMissionEvent(missions.tick(dt));
     }
-    if (job && !job.done) {
+    const job = missions.getJob();
+    if (job && !job.done && missions.getPhase() === MissionPhase.ACTIVE) {
       const d = Math.hypot(player.pos.x - job.x, player.pos.z - job.z);
       const inside = d <= job.radius;
-      if (inside) job.visited = true;
+      if (inside) missions.markVisited();
       beacon.visible = true;
       beacon.position.set(job.x, 4.2, job.z);
       const cleared = job.kind === 'clear' && job.tracked.length && job.tracked.every((id) => {
@@ -1565,12 +1626,33 @@ export function createEngine(canvas) {
       });
       if (job.kind === 'reach' && inside) finishJob('ON SITE');
       else if (job.kind === 'deliver' && driving && inside) finishJob('CAR DELIVERED');
-      else if (cleared && (inside || job.visited)) finishJob('BLOCK CLEAR');
-    } else if (mode === 'streets') beacon.visible = false;
+      else if ((job.kind === 'intel' || job.kind === 'stealth' || job.kind === 'rescue' || job.kind === 'pursuit') && inside) {
+        const msg = {
+          intel: 'INTEL SECURED',
+          stealth: 'WALK COMPLETE',
+          rescue: 'ASSET SECURE',
+          pursuit: 'HEAT SHAKEN',
+        }[job.kind] || 'ON SITE';
+        finishJob(msg);
+      } else if (job.kind === 'hold' && inside) {
+        job.holdT = (job.holdT || 0) + dt;
+        const need = job.holdNeed || 10;
+        if (job.holdT >= need) finishJob('ZONE CLAIMED');
+      } else if (job.kind === 'hold' && !inside) {
+        job.holdT = Math.max(0, (job.holdT || 0) - dt * 0.4);
+      } else if (cleared && (inside || job.visited)) finishJob('BLOCK CLEAR');
+    } else if (mode === 'streets' && missions.getPhase() !== MissionPhase.ACTIVE) {
+      beacon.visible = false;
+    }
   }
 
   function updatePlayer(dt) {
-    const live = phase === 'live' && !player.down && !ended;
+    const uiHold = mode === 'streets' && missions.isUiBlocking();
+    const live = phase === 'live' && !player.down && !ended && !uiHold;
+    if (uiHold) {
+      firing = false;
+      adsHeld = false;
+    }
     player.kick = THREE.MathUtils.damp(player.kick, 0, 7.5, dt);
     player.kickYaw = THREE.MathUtils.damp(player.kickYaw, 0, 7.5, dt);
     player.invuln = Math.max(0, player.invuln - dt);
@@ -1679,7 +1761,10 @@ export function createEngine(canvas) {
           spec.yaw = b.yaw;
         }
       }
-      if (player.respawnIn <= 0) respawnPlayer();
+      if (player.respawnIn <= 0) {
+        if (respawnOn) respawnPlayer();
+        else beginEnd('loss');
+      }
     }
 
     syncBody(dt);
@@ -1769,7 +1854,8 @@ export function createEngine(canvas) {
   }
 
   function updateFlags(dt) {
-    if (mode !== 'dom' || phase !== 'live' || ending || ended) return;
+    if ((mode !== 'dom' && mode !== 'empire') || phase !== 'live' || ending || ended) return;
+    const captureMul = mode === 'empire' ? 1.25 : 1;
     for (const f of world.flags) {
       let allies = 0;
       let enemies = 0;
@@ -1783,13 +1869,13 @@ export function createEngine(canvas) {
       const attacker = allies && !enemies ? 'ally' : enemies && !allies ? 'enemy' : null;
       if (!attacker) continue;
       const bodies = attacker === 'ally' ? allies : enemies;
-      const rate = 0.32 + bodies * 0.08;
+      const rate = (0.32 + bodies * 0.08) * captureMul;
       if (f.owner && f.owner !== attacker) {
         f.progress += dt * rate;
         if (f.progress >= 1) {
           f.owner = null;
           f.progress = 0;
-          announce(`FLAG ${f.id} NEUTRALIZED`);
+          announce(mode === 'empire' ? `BLOCK ${f.id} CONTESTED` : `FLAG ${f.id} NEUTRALIZED`);
           paintFlag(f);
         }
       } else if (!f.owner) {
@@ -1797,7 +1883,11 @@ export function createEngine(canvas) {
         if (f.progress >= 1) {
           f.owner = attacker;
           f.progress = 0;
-          announce(attacker === 'ally' ? `FLAG ${f.id} SECURED` : `FLAG ${f.id} LOST`);
+          announce(
+            mode === 'empire'
+              ? (attacker === 'ally' ? `BLOCK ${f.id} CLAIMED` : `BLOCK ${f.id} LOST`)
+              : (attacker === 'ally' ? `FLAG ${f.id} SECURED` : `FLAG ${f.id} LOST`),
+          );
           paintFlag(f);
           if (attacker === 'ally') sfx('uav');
         }
@@ -1809,6 +1899,121 @@ export function createEngine(canvas) {
       for (const f of world.flags) {
         if (f.owner === 'ally') allyScore += 1;
         else if (f.owner === 'enemy') enemyScore += 1;
+      }
+    }
+  }
+
+  function sitePoint() {
+    if (!world?.flags?.length) return { x: 0, z: -8, id: 'B' };
+    const mid = world.flags.find((f) => f.id === 'B') || world.flags[Math.floor(world.flags.length / 2)];
+    return { x: mid.x, z: mid.z, id: mid.id };
+  }
+
+  function spawnWave(count, look = 'hostile') {
+    const alive = bots.filter((b) => b.team === 'enemy' && b.alive).length;
+    const room = Math.max(0, 10 - alive);
+    const n = Math.min(count, room);
+    for (let i = 0; i < n; i++) {
+      const bot = spawnBot('enemy', (round?.wave || 0) * 3 + i, look);
+      bot.home = { x: bot.x, z: bot.z };
+      bot.alert = { x: player.pos.x, z: player.pos.z, t: 6 };
+    }
+    return n;
+  }
+
+  function updateSpecialModes(dt) {
+    if (phase !== 'live' || ending || ended || !round) return;
+
+    if (mode === 'snd') {
+      const site = round.site;
+      if (!site) return;
+      beacon.visible = true;
+      beacon.position.set(site.x, 3.4, site.z);
+      const near = !player.down && Math.hypot(player.pos.x - site.x, player.pos.z - site.z) <= 3.2;
+      let enemiesOn = 0;
+      for (const b of bots) {
+        if (!b.alive || b.team !== 'enemy') continue;
+        if (Math.hypot(b.x - site.x, b.z - site.z) <= 3.2) enemiesOn += 1;
+      }
+      if (!round.bombPlanted) {
+        if (near) {
+          round.plant += dt;
+          if (round.plant >= SND_PLANT) {
+            round.bombPlanted = true;
+            round.bombT = SND_FUSE;
+            round.plant = 0;
+            announce('CHARGE PLANTED');
+            sfx('uav');
+            toast('Defend the charge until detonation. Hostiles will try to defuse.');
+          }
+        } else round.plant = Math.max(0, round.plant - dt * 0.6);
+      } else {
+        round.bombT -= dt;
+        if (enemiesOn > 0 && !near) {
+          round.defuse += dt * (0.7 + enemiesOn * 0.25);
+          if (round.defuse >= SND_DEFUSE) {
+            announce('CHARGE DEFUSED');
+            beginEnd('loss');
+            return;
+          }
+        } else round.defuse = Math.max(0, round.defuse - dt);
+        if (round.bombT <= 0) {
+          announce('DETONATION');
+          beginEnd('win');
+        }
+      }
+      return;
+    }
+
+    if (mode === 'extract' && round.extract) {
+      const e = round.extract;
+      beacon.visible = true;
+      beacon.position.set(e.x, 3.6, e.z);
+      const near = !player.down && Math.hypot(player.pos.x - e.x, player.pos.z - e.z) <= 3.4;
+      if (near) {
+        round.extractHold += dt;
+        if (round.extractHold >= EXTRACT_HOLD) beginEnd('win');
+      } else round.extractHold = Math.max(0, round.extractHold - dt * 0.5);
+      return;
+    }
+
+    if (mode === 'pursuit' && round.evade) {
+      round.wanted = Math.max(0, (round.wanted || 0) - dt * 1.8);
+      if (firing) round.wanted = Math.min(100, round.wanted + dt * 6);
+      const e = round.evade;
+      beacon.visible = true;
+      beacon.position.set(e.x, 3.6, e.z);
+      const near = !player.down && Math.hypot(player.pos.x - e.x, player.pos.z - e.z) <= 3.5;
+      if (near && round.wanted >= 25) {
+        round.evadeHold += dt;
+        if (round.evadeHold >= EVADE_HOLD) beginEnd('win');
+      } else round.evadeHold = Math.max(0, round.evadeHold - dt);
+      for (const b of bots) {
+        if (!b.alive || b.team !== 'enemy') continue;
+        b.alert = { x: player.pos.x, z: player.pos.z, t: 2.5 };
+        if (round.wanted > 60) b.react = Math.max(0.2, b.react * 0.99);
+      }
+      return;
+    }
+
+    if (mode === 'coop' || mode === 'survival') {
+      const enemiesAlive = bots.filter((b) => b.team === 'enemy' && b.alive).length;
+      if (enemiesAlive === 0 && round.waveSpawnIn <= 0) {
+        if (round.wave >= round.waveMax) {
+          beginEnd('win');
+          return;
+        }
+        round.waveSpawnIn = 3.2;
+        announce(`WAVE ${round.wave + 1}`);
+      }
+      if (round.waveSpawnIn > 0) {
+        round.waveSpawnIn -= dt;
+        if (round.waveSpawnIn <= 0) {
+          round.wave += 1;
+          const count = mode === 'survival' ? 3 + round.wave : 3 + Math.floor(round.wave * 0.8);
+          spawnWave(count, mode === 'survival' ? 'hostile' : 'gang');
+          toast(`Wave ${round.wave} / ${round.waveMax}`);
+        }
       }
     }
   }
@@ -1825,12 +2030,47 @@ export function createEngine(canvas) {
       return 'Call the distance. F at the panel starts the pop-up drill.';
     }
     if (mode === 'dom') return 'Hold A, B, and C. Flags score. Neutralizations do not.';
+    if (mode === 'empire') return 'Claim blocks A, B, and C. Territory score wins the empire round.';
+    if (mode === 'snd' && round) {
+      if (!round.bombPlanted) {
+        const pct = Math.min(100, Math.round((round.plant / SND_PLANT) * 100));
+        return pct > 0
+          ? `Planting charge… ${pct}%`
+          : `Plant the charge at site ${round.site?.id || 'B'}. No respawns.`;
+      }
+      return `Charge live — ${Math.max(0, Math.ceil(round.bombT))}s  ·  Defend or wipe them`;
+    }
+    if (mode === 'extract' && round?.extract) {
+      const pct = Math.min(100, Math.round((round.extractHold / EXTRACT_HOLD) * 100));
+      return pct > 0 ? `Extracting… ${pct}%` : 'Reach the extract beacon and hold under fire.';
+    }
+    if (mode === 'pursuit' && round) {
+      const pct = Math.min(100, Math.round((round.evadeHold / EVADE_HOLD) * 100));
+      if (pct > 0) return `Shaking heat… ${pct}%  ·  WANTED ${Math.round(round.wanted)}`;
+      return `WANTED ${Math.round(round.wanted)}  ·  Reach evade point (need heat ≥ 25)`;
+    }
+    if (mode === 'coop' && round) {
+      return `Co-op waves  ${round.wave}/${round.waveMax}  ·  Clear with your AI fireteam`;
+    }
+    if (mode === 'survival' && round) {
+      return `Survival  wave ${round.wave}/${round.waveMax}  ·  One life`;
+    }
+    if (mode === 'ranked') return `Ranked local  ·  First to ${scoreLimit}  ·  MMR on the line`;
     if (mode === 'streets') {
-      if (phone) return `${phone.caller} is calling.  Y accept  ·  N decline.`;
-      if (job) return job.line;
+      const snap = missions.snapshot();
+      if (snap.phase === MissionPhase.RINGING && snap.call) {
+        return `${snap.call.caller} is calling.  Y accept  ·  N decline.`;
+      }
+      if (snap.phase === MissionPhase.BRIEFING && snap.call) {
+        return `${snap.call.name} — review briefing. Enter accept · N not now.`;
+      }
+      if (snap.phase === MissionPhase.RESULTS) {
+        return 'Mission complete. Enter to keep exploring.';
+      }
+      if (snap.job) return snap.job.line || snap.job.name;
       return 'Walk the city. A call is coming. F takes a car.';
     }
-    return `First side to ${TDM_LIMIT}. Shots ping the minimap.`;
+    return `First side to ${scoreLimit}. Shots ping the minimap.`;
   }
 
   function updateObjectives() {
@@ -1875,6 +2115,8 @@ export function createEngine(canvas) {
     ended = true;
     ending = false;
     phase = 'end';
+    events.push({ type: 'sfx', name: 'ringStop' });
+    events.push({ type: 'mission-clear-ui' });
     for (const vm of Object.values(viewmodels)) vm.group.visible = false;
     events.push({
       type: 'end',
@@ -1891,7 +2133,7 @@ export function createEngine(canvas) {
         streakMax: player.streakMax,
         scoreLeft: allyScore,
         scoreRight: enemyScore,
-        jobsDone,
+        jobsDone: missions.getJobsDone(),
         carsJacked,
         objective: objectiveLine(),
       },
@@ -1900,19 +2142,28 @@ export function createEngine(canvas) {
 
   function checkWin() {
     if (phase !== 'live' || ending || ended) return;
-    if (mode === 'tdm') {
-      if (allyScore >= TDM_LIMIT || enemyScore >= TDM_LIMIT || timeLeft <= 0) {
+    if (isCombatScoreMode(mode)) {
+      if (allyScore >= scoreLimit || enemyScore >= scoreLimit || timeLeft <= 0) {
         beginEnd(allyScore === enemyScore ? 'draw' : allyScore > enemyScore ? 'win' : 'loss');
       }
-    } else if (mode === 'dom') {
-      if (allyScore >= DOM_LIMIT || enemyScore >= DOM_LIMIT || timeLeft <= 0) {
+    } else if (mode === 'dom' || mode === 'empire') {
+      const limit = mode === 'empire' ? EMPIRE_LIMIT : DOM_LIMIT;
+      if (allyScore >= limit || enemyScore >= limit || timeLeft <= 0) {
         beginEnd(allyScore === enemyScore ? 'draw' : allyScore > enemyScore ? 'win' : 'loss');
       }
+    } else if (mode === 'snd') {
+      const enemies = bots.filter((b) => b.team === 'enemy');
+      if (enemies.length && enemies.every((b) => !b.alive)) beginEnd('win');
+      else if (timeLeft <= 0 && !round?.bombPlanted) beginEnd('loss');
+    } else if (mode === 'extract' || mode === 'pursuit') {
+      if (timeLeft <= 0) beginEnd('loss');
+    } else if (mode === 'coop' || mode === 'survival') {
+      if (timeLeft <= 0) beginEnd(round && round.wave >= round.waveMax ? 'win' : 'loss');
     } else if (mode === 'campaign') {
       if (objectives.length && objectives.every((o) => o.done)) beginEnd('win');
       else if (timeLeft <= 0) beginEnd('loss');
     } else if (mode === 'streets') {
-      if (timeLeft <= 0) beginEnd(jobsDone > 0 ? 'win' : 'draw');
+      if (timeLeft <= 0) beginEnd(missions.getJobsDone() > 0 ? 'win' : 'draw');
     }
   }
 
@@ -1944,7 +2195,10 @@ export function createEngine(canvas) {
 
   function promptText() {
     if (mode === 'streets') {
-      if (phone) return 'Y  —  ACCEPT      N  —  DECLINE';
+      const mPhase = missions.getPhase();
+      if (mPhase === MissionPhase.RINGING) return 'Y  —  ACCEPT CALL      N  —  DECLINE';
+      if (mPhase === MissionPhase.BRIEFING) return 'ENTER  —  ACCEPT MISSION      N  —  NOT NOW';
+      if (mPhase === MissionPhase.RESULTS) return 'ENTER  —  CONTINUE EXPLORING';
       if (driving) return 'F  —  EXIT      W A S D  DRIVE      SPACE  HANDBRAKE';
       if (jackTarget) return 'F  —  KICK THE DRIVER, TAKE THE CAR';
     }
@@ -2006,8 +2260,19 @@ export function createEngine(canvas) {
     if (e.code === 'KeyG') throwFrag();
     if (e.code === 'KeyX') callAir();
     if (e.code === 'KeyF') tryInteract();
-    if (e.code === 'KeyY') acceptCall();
-    if (e.code === 'KeyN') declineCall();
+    if (e.code === 'KeyY') {
+      if (missions.getPhase() === MissionPhase.RINGING) acceptCall();
+      else if (missions.getPhase() === MissionPhase.BRIEFING) acceptMission();
+      else if (missions.getPhase() === MissionPhase.RESULTS) dismissMissionResults();
+    }
+    if (e.code === 'KeyN') {
+      if (missions.getPhase() === MissionPhase.RINGING) declineCall();
+      else if (missions.getPhase() === MissionPhase.BRIEFING) deferMission();
+    }
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+      if (missions.getPhase() === MissionPhase.BRIEFING) acceptMission();
+      else if (missions.getPhase() === MissionPhase.RESULTS) dismissMissionResults();
+    }
     if (e.code === 'Digit1') player.slot = 0;
     if (e.code === 'Digit2' && player.weapons[1]) {
       player.slot = 1;
@@ -2068,6 +2333,9 @@ export function createEngine(canvas) {
     setPaused(v) { paused = v; if (v) { firing = false; adsHeld = false; } },
     acceptCall,
     declineCall,
+    acceptMission,
+    deferMission,
+    dismissMissionResults,
     isPaused() { return paused; },
     inMatch() { return mode !== 'menu'; },
     isEnded() { return ended; },
@@ -2083,6 +2351,9 @@ export function createEngine(canvas) {
       ended = true;
       phase = 'menu';
       beacon.visible = false;
+      missions.reset(6);
+      events.push({ type: 'sfx', name: 'ringStop' });
+      events.push({ type: 'mission-clear-ui' });
       clearBots();
       clearCars();
       grenades.forEach((g) => fx.remove(g.mesh));
@@ -2097,7 +2368,7 @@ export function createEngine(canvas) {
       perk = config.perk || { sprint: 1, reload: 1, flinch: 1, scavenger: false };
       lethal = config.lethal || 'none';
       if (config.vehicle) garageVehicle = { ...garageVehicle, ...config.vehicle };
-      const kind = mode === 'range' ? 'range' : mode === 'streets' ? 'city' : 'yard';
+      const kind = mapKindForMode(mode);
       if (mapKind !== kind) mount(kind);
       clearBots();
       clearCars();
@@ -2114,6 +2385,22 @@ export function createEngine(canvas) {
       paused = false;
       primed = false;
       drill = null;
+      scoreLimit = mode === 'ranked' ? RANKED.scoreLimit : TDM_LIMIT;
+      round = {
+        plant: 0,
+        defuse: 0,
+        bombPlanted: false,
+        bombT: 0,
+        site: null,
+        extract: null,
+        extractHold: 0,
+        evade: null,
+        evadeHold: 0,
+        wanted: 35,
+        wave: 0,
+        waveMax: 0,
+        waveSpawnIn: 0,
+      };
       player.hp = 100;
       player.down = false;
       player.elims = 0;
@@ -2137,14 +2424,17 @@ export function createEngine(canvas) {
       player.death = null;
       playerRig.group.visible = false;
       resetPlayerWeapons(config.primary, config.secondary);
-      respawnOn = mode === 'tdm' || mode === 'dom' || !!mission?.respawn;
-      phone = null;
-      phoneT = 6;
-      callIndex = 0;
-      job = null;
-      jobsDone = 0;
+      const waveModes = mode === 'coop' || mode === 'survival';
+      respawnOn = mode === 'tdm' || mode === 'dom' || mode === 'ranked' || mode === 'empire'
+        || mode === 'extract' || mode === 'coop' || !!mission?.respawn;
+      botRespawnOn = mode === 'tdm' || mode === 'dom' || mode === 'ranked' || mode === 'empire'
+        || mode === 'extract' || mode === 'pursuit' || !!mission?.respawn;
+      missions.reset(6);
+      events.push({ type: 'sfx', name: 'ringStop' });
+      events.push({ type: 'mission-clear-ui' });
       carsJacked = 0;
       driving = null;
+
       if (mode === 'streets') {
         const posts = [
           ...CITY_LAYOUT.military.map((p) => ({ ...p, look: 'hostile' })),
@@ -2153,21 +2443,69 @@ export function createEngine(canvas) {
         ];
         posts.forEach((p, i) => dropBot('enemy', i, p.look || 'hostile', null, p.x, p.z));
         spawnTraffic();
+      } else if (mode === 'range') {
+        /* empty range */
+      } else if (mode === 'snd') {
+        round.site = sitePoint();
+        for (let i = 0; i < 2; i++) spawnBot('ally', i);
+        for (let i = 0; i < 5; i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
+      } else if (mode === 'extract') {
+        const spotE = world.spawns.enemy[0] || { x: 0, z: -24 };
+        round.extract = { x: spotE.x, z: spotE.z };
+        for (let i = 0; i < 3; i++) spawnBot('ally', i);
+        for (let i = 0; i < 6; i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
+      } else if (mode === 'pursuit') {
+        const evadeSpot = world.spawns.ally[0] || { x: 0, z: 22 };
+        round.evade = { x: evadeSpot.x, z: evadeSpot.z };
+        round.wanted = 40;
+        for (let i = 0; i < 6; i++) {
+          const bot = spawnBot('enemy', i, 'hostile', `UNIT-${i + 1}`);
+          bot.home = null;
+          bot.alert = { x: 0, z: 0, t: 8 };
+        }
+      } else if (mode === 'coop') {
+        round.waveMax = 5;
+        round.waveSpawnIn = 2.5;
+        for (let i = 0; i < 3; i++) spawnBot('ally', i);
+      } else if (mode === 'survival') {
+        round.waveMax = 8;
+        round.waveSpawnIn = 2.2;
+        spawnBot('ally', 0);
+      } else if (mode === 'campaign') {
+        for (let i = 0; i < (mission?.ally || 0); i++) spawnBot('ally', i);
+        for (let i = 0; i < (mission?.enemy || 0); i++) {
+          const bot = spawnBot('enemy', i);
+          bot.home = { x: bot.x, z: bot.z };
+        }
       } else {
-        const allyCount = mode === 'campaign' ? mission.ally : mode === 'range' ? 0 : 4;
-        const enemyCount = mode === 'campaign' ? mission.enemy : mode === 'range' ? 0 : 5;
+        /* tdm, dom, ranked, empire */
+        const allyCount = 4;
+        const enemyCount = mode === 'ranked' ? 5 : 5;
         for (let i = 0; i < allyCount; i++) spawnBot('ally', i);
         for (let i = 0; i < enemyCount; i++) {
           const bot = spawnBot('enemy', i);
           bot.home = { x: bot.x, z: bot.z };
         }
       }
-      const spot = takeSpawn('ally');
+
+      const spot = takeSpawn(mode === 'pursuit' ? 'enemy' : 'ally');
       player.pos.set(spot.x, 0, spot.z);
       objectives = (mission?.objectives || []).map((o) => ({ ...o, done: false }));
       const minutes = Math.min(60, Math.max(5, Number(config.minutes) || 15));
-      if (!mission && mode === 'tdm') timeLeft = 360;
-      else if (mode === 'dom') timeLeft = 300;
+      if (mode === 'tdm') timeLeft = 360;
+      else if (mode === 'ranked') timeLeft = RANKED.timeLimit;
+      else if (mode === 'dom' || mode === 'empire') timeLeft = 300;
+      else if (mode === 'snd') timeLeft = 180;
+      else if (mode === 'extract') timeLeft = 150;
+      else if (mode === 'pursuit') timeLeft = 180;
+      else if (mode === 'coop') timeLeft = 360;
+      else if (mode === 'survival') timeLeft = 480;
       else if (mode === 'campaign') timeLeft = mission.time || 240;
       else if (mode === 'streets') timeLeft = minutes * 60;
       else timeLeft = 0;
@@ -2176,7 +2514,7 @@ export function createEngine(canvas) {
       world.flags.forEach((f) => {
         f.owner = null;
         f.progress = 0;
-        const show = mode === 'dom';
+        const show = usesYardFlags(mode) && mode !== 'snd';
         f.cloth.visible = show;
         f.ring.visible = show;
         f.tag.visible = show;
@@ -2185,9 +2523,20 @@ export function createEngine(canvas) {
       world.targets.forEach(raiseTarget);
       beacon.visible = false;
       announce('STAND BY');
-      toast(mode === 'streets'
-        ? 'Third-person streets. Y answers the phone. F jacks a car that brakes for you.'
-        : 'Blue helmets are friendlies. Orange helmets are the opposition.');
+      const tips = {
+        streets: 'Third-person streets. Phone jobs open a briefing before activation. F jacks a car.',
+        snd: 'Attacker: plant at the beacon site. No respawns. Local AI defense.',
+        extract: 'Push to the extract beacon and hold. Local AI pressure.',
+        coop: 'Clear waves with your AI fireteam. Local co-op — not online.',
+        survival: 'One life. Survive to wave 8. Local AI.',
+        empire: 'Claim territory blocks. Score wins. Local AI crews.',
+        pursuit: 'Build heat, then hold the evade point. Police AI chase. Local sim.',
+        ranked: 'Local ranked TDM. First to 20. Your save MMR updates after.',
+      };
+      toast(tips[mode] || (mode === 'range'
+        ? 'Call your distance. F starts the pop-up drill.'
+        : 'Blue helmets are friendlies. Orange helmets are the opposition.'));
+      if (waveModes) announce(MODE_TITLES[mode] || 'ENGAGE');
     },
     getHud() {
       const w = gun();
@@ -2233,11 +2582,39 @@ export function createEngine(canvas) {
         leftCap = 'HITS';
         rightCap = 'ROUNDS';
       } else if (mode === 'streets') {
-        scoreLeft = String(jobsDone);
+        scoreLeft = String(missions.getJobsDone());
         scoreRight = String(carsJacked);
         leftCap = 'JOBS';
         rightCap = 'CARS';
+      } else if (mode === 'snd') {
+        scoreLeft = round?.bombPlanted ? String(Math.max(0, Math.ceil(round.bombT))) : String(Math.round((round?.plant || 0) / SND_PLANT * 100));
+        scoreRight = String(enemiesLeft);
+        leftCap = round?.bombPlanted ? 'FUSE' : 'PLANT%';
+        rightCap = 'HOSTILE';
+      } else if (mode === 'extract') {
+        scoreLeft = String(Math.round((round?.extractHold || 0) / EXTRACT_HOLD * 100));
+        scoreRight = String(enemiesLeft);
+        leftCap = 'EXTRACT%';
+        rightCap = 'HOSTILE';
+      } else if (mode === 'pursuit') {
+        scoreLeft = String(Math.round(round?.wanted || 0));
+        scoreRight = String(Math.round((round?.evadeHold || 0) / EVADE_HOLD * 100));
+        leftCap = 'WANTED';
+        rightCap = 'EVADE%';
+      } else if (mode === 'coop' || mode === 'survival') {
+        scoreLeft = String(round?.wave || 0);
+        scoreRight = String(enemiesLeft);
+        leftCap = 'WAVE';
+        rightCap = 'HOSTILE';
+      } else if (mode === 'empire') {
+        leftCap = 'EMPIRE';
+        rightCap = 'RIVAL';
+      } else if (mode === 'ranked') {
+        leftCap = 'YOU';
+        rightCap = 'AI';
       }
+      const missionSnap = mode === 'streets' ? missions.snapshot() : null;
+      const activeJob = missionSnap?.job || null;
       return {
         mode,
         mapName: world?.mapName || '',
@@ -2274,7 +2651,7 @@ export function createEngine(canvas) {
         prompt: promptText(),
         countdown: phase === 'countdown' ? (countdown > 2.4 ? '3' : countdown > 1.4 ? '2' : countdown > 0.45 ? '1' : 'ENGAGE') : '',
         flags: (world?.flags || []).map((f) => ({ id: f.id, owner: f.owner, progress: f.progress })),
-        showFlags: mode === 'dom',
+        showFlags: mode === 'dom' || mode === 'empire',
         tab: !!keys.Tab && !paused && !ended,
         extent: world?.worldSize || 46,
         yaw: player.yaw,
@@ -2284,21 +2661,36 @@ export function createEngine(canvas) {
         enemies: bots.filter((b) => b.alive && b.team === 'enemy').map((b) => ({
           x: b.x,
           z: b.z,
-          visible: uavT > 0 || b.ping > 0 || !!(job && job.tracked && job.tracked.includes(b.id)),
+          visible: uavT > 0 || b.ping > 0 || !!(activeJob && activeJob.tracked && activeJob.tracked.includes(b.id)),
         })),
         cars: cars.map((c) => ({ x: c.x, z: c.z })),
-        phone: phone ? { caller: phone.caller, line: phone.line } : null,
+        phone: missionSnap?.phase === MissionPhase.RINGING && missionSnap.call
+          ? {
+              caller: missionSnap.call.caller,
+              line: missionSnap.call.line,
+              dialogue: missionSnap.call.dialogue,
+              portrait: missionSnap.call.portrait,
+              ringT: missionSnap.ringT,
+            }
+          : null,
+        missionPhase: missionSnap?.phase || null,
+        briefing: missionSnap?.phase === MissionPhase.BRIEFING ? missionSnap.call : null,
+        missionResults: missionSnap?.phase === MissionPhase.RESULTS ? missionSnap.results : null,
         driving: !!driving,
         thirdPerson: isThirdPerson() && !driving,
         vehicleName: garageVehicle.name || '',
         beacon: (() => {
-          if (mode === 'streets' && job && !job.done) return { x: job.x, z: job.z };
+          if (mode === 'streets' && activeJob && !activeJob.done) return { x: activeJob.x, z: activeJob.z };
+          if (mode === 'snd' && round?.site) return { x: round.site.x, z: round.site.z };
+          if (mode === 'extract' && round?.extract) return { x: round.extract.x, z: round.extract.z };
+          if (mode === 'pursuit' && round?.evade) return { x: round.evade.x, z: round.evade.z };
           const reach = objectives.find((o) => o.type === 'reach' && !o.done);
           return reach ? { x: reach.x, z: reach.z } : null;
         })(),
         rows: scoreRows(),
         elims: player.elims,
         deaths: player.deaths,
+        wanted: round?.wanted || 0,
       };
     },
     update(dt) {
@@ -2349,6 +2741,7 @@ export function createEngine(canvas) {
         }
         updateGrenades(dt);
         updateFlags(dt);
+        updateSpecialModes(dt);
         updateTargets(dt);
         updateCars(dt);
         updateStreets(dt);
@@ -2379,10 +2772,9 @@ export function createEngine(canvas) {
           player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, hp: player.hp, elims: player.elims },
           scores: [allyScore, enemyScore],
           cars: cars.map((c) => ({ x: Math.round(c.x), z: Math.round(c.z), cruise: Math.round(c.cruise * 10) / 10, freed: c.freed })),
-          phone: phone && phone.caller,
-          job: job && job.id,
+          mission: missions.snapshot(),
           driving: !!driving,
-          jobsDone,
+          jobsDone: missions.getJobsDone(),
           timeLeft,
         };
       },
@@ -2391,7 +2783,7 @@ export function createEngine(canvas) {
       look(yaw) { player.yaw = yaw; player.pitch = 0; if (driving) driving.yaw = yaw; },
       hurt(n) { hurtPlayer(n, player.pos.x, player.pos.z + 1, 'RANGE', 'COACH'); },
       fire() { phase = 'live'; firePlayer(); },
-      ring() { phoneT = 0.05; },
+      ring() { missions.forceRing(); },
     },
   };
 }
