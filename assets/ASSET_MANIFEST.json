@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Honest inventory. Procedural Three.js meshes are integrated; licensed game-ready imports are not yet present.",
+  "notes": "Honest inventory. Phase 2 added lobby CesiumMan.glb (CC-BY-4.0). In-match humans, vehicles, weapons, environments remain procedural / missing.",
   "assets": [
     {
       "id": "lobby-backdrop",
@@ -63,24 +63,56 @@
       "integrationStatus": "integrated — compact district with collision"
     },
     {
-      "id": "character-gltf",
+      "id": "lobby-operator",
       "category": "character",
-      "path": "public/models/characters/ (missing)",
-      "source": "required: licensed game-ready humanoid with animations",
+      "path": "public/models/characters/CesiumMan.glb",
+      "source": "Khronos glTF-Sample-Assets — Models/CesiumMan (© 2017 Cesium)",
+      "licence": "CC-BY-4.0 — see public/models/characters/CesiumMan.LICENSE.md (Cesium trademark/logo excluded)",
+      "dependencies": ["GLTFLoader", "SkeletonUtils", "src/assets/catalogue.js", "src/lobbyShowcase.js"],
+      "importStatus": "present",
+      "integrationStatus": "integrated — lobby turntable only (Phase 2); attribution required; temporary stand-in until warzone-styled operator arrives",
+      "bytes": 438044,
+      "clips": "one walk-style animation (no dedicated idle)"
+    },
+    {
+      "id": "character-gltf-inmatch",
+      "category": "character",
+      "path": "public/models/characters/ (in-match mesh not yet separate)",
+      "source": "required: licensed game-ready humanoid for humans.js / third-person",
       "licence": "TBD — import only CC0 / purchased / explicitly licensed assets",
       "dependencies": ["GLTFLoader", "compatible mixamo-style or custom rig"],
       "importStatus": "missing",
-      "integrationStatus": "not started — place .glb under public/models/characters/ then wire humans.js"
+      "integrationStatus": "not started — Phase 3; in-match humans.js remains procedural"
     },
     {
       "id": "vehicle-gltf",
       "category": "vehicle",
-      "path": "public/models/vehicles/ (missing)",
+      "path": "public/models/vehicles/ (directory ready, no GLB)",
       "source": "required: licensed game-ready car with wheels",
       "licence": "TBD",
       "dependencies": ["GLTFLoader"],
       "importStatus": "missing",
       "integrationStatus": "not started — procedural car remains the playable vehicle"
+    },
+    {
+      "id": "weapon-gltf",
+      "category": "weapon",
+      "path": "public/models/weapons/ (directory ready, no GLB)",
+      "source": "required: licensed weapon meshes",
+      "licence": "TBD",
+      "dependencies": ["GLTFLoader"],
+      "importStatus": "missing",
+      "integrationStatus": "not started — procedural guns in realism.js"
+    },
+    {
+      "id": "environment-gltf",
+      "category": "environment",
+      "path": "public/models/environments/ (directory ready, no GLB)",
+      "source": "required: licensed environment props / tiles",
+      "licence": "TBD",
+      "dependencies": ["GLTFLoader"],
+      "importStatus": "missing",
+      "integrationStatus": "not started — procedural city/world remains"
     },
     {
       "id": "phone-ringtone",
