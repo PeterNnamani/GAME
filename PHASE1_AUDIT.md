@@ -10,15 +10,14 @@
 
 | Item | Value |
 |------|--------|
-| Commit | `d039b0af46c4dfea241332e34f81122ec72f6033` |
-| Message | `checkpoint: pre Phase-1 realistic overhaul audit` |
-| Branch | `checkpoint/pre-phase1-realistic` (points at same commit) |
+| Branch tip / HEAD | `42003b97f8b7d4bc279b99c348002fea2d92038e` |
+| Branch | `checkpoint/pre-phase1-realistic` (= current `master`) |
+| Stability checkpoint | `d039b0a` — `checkpoint: pre Phase-1 realistic overhaul audit` |
+| Audit doc commit | `42003b9` — `docs: add Phase 1 audit and feature migration checklist` |
 | Prior HEAD | `539979f` — Checkpoint before Unreal Engine 5 migration |
 | Push | **Not pushed** |
 
-**Files in checkpoint commit:** `src/engine.js`, `src/main.js`, `src/style.css` (fly-cam NaN guard, dt clamp, fatal UI suppressed).
-
-**This audit file:** `PHASE1_AUDIT.md` (created after checkpoint; commit separately if desired).
+**Files protected:** `src/engine.js`, `src/main.js`, `src/style.css` (fly-cam NaN guard, dt clamp, fatal UI suppressed) + this `PHASE1_AUDIT.md`.
 
 ---
 
