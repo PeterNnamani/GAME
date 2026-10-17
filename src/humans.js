@@ -1,3 +1,8 @@
+/**
+ * Procedural humanoid meshes for NPCs / bots.
+ * TEMPORARY FALLBACK for the in-match player when GLTF load fails
+ * (see src/matchCharacter.js — preferred path is catalogued CesiumMan.glb).
+ */
 import * as THREE from 'three';
 import { realism, createWorldGun, part } from './realism.js';
 

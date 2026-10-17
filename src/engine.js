@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildRange, buildYard } from './world.js';
 import { buildCity, createTrafficCar, CITY_LAYOUT } from './city.js';
 import { createHuman, attachHands } from './humans.js';
+import { createMatchCharacter } from './matchCharacter.js';
 import { buildDetailedViewmodel, createWorldGun } from './realism.js';
 import { DEATH_TIPS, WEAPONS, LETHALS } from './catalog.js';
 import { createMissionController, MissionPhase, defaultMissionPool } from './missions/missionController.js';
@@ -121,45 +122,13 @@ export function createEngine(canvas) {
   playerBody.userData.actorId = 'player';
   actors.add(playerBody);
 
-  let playerHuman = createHuman('operative', 7);
-  playerHuman.group.userData.actorId = 'player';
-  playerHuman.group.traverse((o) => {
-    if (o.isMesh) o.userData.actorId = 'player';
-  });
-  playerHuman.group.visible = false;
-  actors.add(playerHuman.group);
-  const playerRig = {
-    group: playerHuman.group,
-    legL: playerHuman.legL,
-    legR: playerHuman.legR,
-    armL: playerHuman.armL,
-    armR: playerHuman.armR,
-  };
-
-  function bindPlayerRig(human) {
-    playerRig.group = human.group;
-    playerRig.legL = human.legL;
-    playerRig.legR = human.legR;
-    playerRig.armL = human.armL;
-    playerRig.armR = human.armR;
-  }
+  // Phase 3: in-match player avatar (GLTF preferred, procedural fallback).
+  const matchChar = createMatchCharacter({ actorId: 'player', gunKind: 'rifle' });
+  matchChar.setVisible(false);
+  actors.add(matchChar.group);
 
   function rebuildPlayerLook(look, gunKind = 'rifle') {
-    if (playerHuman?.group) {
-      actors.remove(playerHuman.group);
-      playerHuman.group.traverse((o) => {
-        if (o.geometry) o.geometry.dispose?.();
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const m of mats) m?.dispose?.();
-      });
-    }
-    playerHuman = createHuman('operative', 7, gunKind, look || null);
-    playerHuman.group.userData.actorId = 'player';
-    playerHuman.group.traverse((o) => {
-      if (o.isMesh) o.userData.actorId = 'player';
-    });
-    actors.add(playerHuman.group);
-    bindPlayerRig(playerHuman);
+    matchChar.rebuildLook(look || null, gunKind);
   }
 
   const bodyGeo = {
@@ -788,11 +757,13 @@ export function createEngine(canvas) {
     playerBody.visible = mode !== 'menu' && !player.down && !driving;
 
     const showAvatar = isThirdPerson() && mode !== 'menu' && !player.down && !driving;
-    playerRig.group.visible = showAvatar;
+    matchChar.setVisible(showAvatar);
     if (!showAvatar) return;
 
     const sp = Math.hypot(player.vel.x, player.vel.z);
     const moving = sp > 0.55 && player.onGround && player.sliding <= 0;
+    const sprinting = (keys.ShiftLeft || keys.ShiftRight) && sp > 5
+      && !player.crouched && player.ads < 0.4 && player.sliding <= 0;
     let faceYaw = player.yaw;
     if (moving && player.ads < 0.35 && !firing) {
       faceYaw = Math.atan2(-player.vel.x, -player.vel.z);
@@ -803,23 +774,19 @@ export function createEngine(canvas) {
     player.bodyYaw += diff * Math.min(1, dt * (player.ads > 0.4 || firing ? 14 : 8));
 
     const crouchY = player.crouched || player.sliding > 0 ? -0.42 : 0;
-    playerRig.group.position.set(player.pos.x, crouchY, player.pos.z);
-    playerRig.group.rotation.y = player.bodyYaw;
-    playerRig.group.scale.setScalar(player.crouched || player.sliding > 0 ? 0.92 : 1);
-
-    const sprinting = (keys.ShiftLeft || keys.ShiftRight) && sp > 5;
-    if (moving) {
-      player.walkPhase += dt * (sprinting ? 11 : 7.2) * Math.min(1.4, sp / 4);
-    } else {
-      player.walkPhase *= Math.max(0, 1 - dt * 8);
-    }
-    const swing = Math.sin(player.walkPhase) * (moving ? (sprinting ? 0.72 : 0.5) : 0.05);
-    playerRig.legL.rotation.x = swing;
-    playerRig.legR.rotation.x = -swing;
-    const aimLift = player.ads * 0.55 + (firing ? 0.2 : 0);
-    playerRig.armL.rotation.x = -swing * 0.55 - aimLift;
-    playerRig.armR.rotation.x = swing * 0.55 - aimLift * 1.15;
-    playerRig.armR.rotation.z = -player.ads * 0.25;
+    matchChar.sync(dt, {
+      x: player.pos.x,
+      y: crouchY,
+      z: player.pos.z,
+      yaw: player.bodyYaw,
+      speed: sp,
+      moving,
+      sprinting,
+      crouched: player.crouched || player.sliding > 0,
+      ads: player.ads,
+      firing,
+      onGround: player.onGround,
+    });
   }
 
   function updateThirdPersonCamera(dt) {
@@ -830,9 +797,12 @@ export function createEngine(canvas) {
     const rx = Math.cos(yaw);
     const rz = -Math.sin(yaw);
     const ads = player.ads;
-    const dist = THREE.MathUtils.lerp(4.85, 3.15, ads);
-    const height = THREE.MathUtils.lerp(1.72, 1.58, ads);
-    const shoulder = THREE.MathUtils.lerp(0.72, 0.42, ads);
+    // Slightly tighter follow when sprinting; ADS still pulls in.
+    const sp = Math.hypot(player.vel.x, player.vel.z);
+    const sprintPull = sp > 6 ? 0.18 : 0;
+    const dist = THREE.MathUtils.lerp(4.85 - sprintPull, 3.05, ads);
+    const height = THREE.MathUtils.lerp(1.72, 1.55, ads);
+    const shoulder = THREE.MathUtils.lerp(0.72, 0.38, ads);
 
     let cx = player.pos.x - fx * dist + rx * shoulder;
     let cy = player.pos.y + height - Math.sin(pitch) * 1.35;
@@ -852,7 +822,7 @@ export function createEngine(canvas) {
     }
 
     _cam.set(cx, cy, cz);
-    camera.position.lerp(_cam, 1 - Math.exp(-14 * dt));
+    camera.position.lerp(_cam, 1 - Math.exp(-16 * dt));
     const lookDist = THREE.MathUtils.lerp(10, 16, ads);
     _look.set(
       player.pos.x + fx * lookDist,
@@ -1644,7 +1614,7 @@ export function createEngine(canvas) {
     player.pitch = -0.08;
     player.crouched = false;
     player.sliding = 0;
-    playerRig.group.visible = false;
+    matchChar.setVisible(false);
     announce(garageVehicle.name ? garageVehicle.name : 'DRIVER OUT');
     toast(`${garageVehicle.name || 'VEHICLE'} — Space / Shift handbrake`);
     sfx('hit');
@@ -1764,7 +1734,7 @@ export function createEngine(canvas) {
     player.onGround = true;
     player.height = STAND;
     player.crouched = false;
-    playerRig.group.visible = false;
+    matchChar.setVisible(false);
     const lookYaw = player.yaw;
     const lookPitch = player.pitch;
     const lx = -Math.sin(lookYaw) * Math.cos(lookPitch);
@@ -2790,10 +2760,15 @@ export function createEngine(canvas) {
       clearCars();
       grenades.forEach((g) => fx.remove(g.mesh));
       grenades = [];
-      playerRig.group.visible = false;
-      if (mapKind !== 'yard') mount('yard');
+    matchChar.setVisible(false);
+    if (mapKind !== 'yard') mount('yard');
       for (const vm of Object.values(viewmodels)) vm.group.visible = false;
     },
+    /** Switch in-match player character / skin (Phase 3). */
+    setCharacter(id) { return matchChar.setCharacter(id); },
+    listCharacters() { return matchChar.listCharacters(); },
+    getCharacterId() { return matchChar.getCharacterId(); },
+    getCharacterLoadState() { return matchChar.getLoadState(); },
     startMatch(config) {
       mode = config.mode;
       mission = config.mission || null;
@@ -2860,7 +2835,7 @@ export function createEngine(canvas) {
       player.frags = LETHALS[lethal]?.count || START_BOMBS;
       player.tacs = LETHALS[tactical]?.count || 1;
       player.death = null;
-      playerRig.group.visible = false;
+      matchChar.setVisible(false);
       resetPlayerWeapons(config.primary, config.secondary, config.melee);
       const waveModes = mode === 'coop' || mode === 'survival';
       respawnOn = mode === 'tdm' || mode === 'dom' || mode === 'ranked' || mode === 'empire'

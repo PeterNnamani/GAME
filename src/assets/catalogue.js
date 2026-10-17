@@ -42,6 +42,24 @@ export const ASSET_CATALOGUE = {
     },
     fit: { yaw: Math.PI, y: 0 },
   },
+  'in-match-operator': {
+    id: 'in-match-operator',
+    filename: 'CesiumMan.glb',
+    path: 'models/characters/CesiumMan.glb',
+    source: 'Khronos glTF-Sample-Assets — Models/CesiumMan (© 2017 Cesium)',
+    licence: 'CC-BY-4.0 (Cesium trademark/logo excluded from licence)',
+    scale: 1,
+    dependencies: ['three/addons/loaders/GLTFLoader.js', 'src/matchCharacter.js'],
+    intendedUse: 'In-match third-person player mesh (Phase 3)',
+    status: 'ready',
+    notes: 'Same sample as lobby. Temporary stand-in — not warzone-styled. One walk clip; idle freezes that clip. NPCs remain procedural in humans.js.',
+    clipHints: {
+      idle: ['idle', 'Idle', 'standing', 'Standing', 'T-Pose'],
+      walk: ['walk', 'Walk', 'animation_0', 'Animation', 'Armature|animation_0'],
+      run: ['run', 'Run', 'sprint', 'Sprint'],
+    },
+    fit: { yaw: Math.PI, y: 0 },
+  },
   'in-match-human': {
     id: 'in-match-human',
     path: 'src/humans.js (procedural)',
@@ -49,9 +67,9 @@ export const ASSET_CATALOGUE = {
     licence: 'original code',
     scale: 1,
     dependencies: ['src/realism.js'],
-    intendedUse: 'In-match third-person / bot meshes (Phase 3+)',
+    intendedUse: 'Procedural fallback + NPC/bot meshes',
     status: 'temporary',
-    notes: 'Not replaced in Phase 2. Keep until a licensed in-match GLB is wired.',
+    notes: 'Player prefers in-match-operator GLB via matchCharacter.js; bots still use createHuman.',
   },
   'vehicle-gltf': {
     id: 'vehicle-gltf',
@@ -85,12 +103,12 @@ export const ASSET_CATALOGUE = {
   },
 };
 
-/** Character skins / models the lobby (and later gameplay) can switch between. */
+/** Character skins / models the lobby and in-match player can switch between. */
 export const CHARACTER_MODELS = {
   'cesium-man': {
     id: 'cesium-man',
     label: 'Cesium Man (sample)',
-    assetId: 'lobby-operator',
+    assetId: 'in-match-operator',
     default: true,
   },
 };

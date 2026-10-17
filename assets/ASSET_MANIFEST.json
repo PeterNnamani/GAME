@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Honest inventory. Phase 2 added lobby CesiumMan.glb (CC-BY-4.0). In-match humans, vehicles, weapons, environments remain procedural / missing.",
+  "notes": "Honest inventory. Phase 3 wires CesiumMan.glb into in-match third-person via matchCharacter.js; NPCs stay procedural. Vehicles/weapons/environments still missing GLBs.",
   "assets": [
     {
       "id": "lobby-backdrop",
@@ -40,7 +40,7 @@
       "licence": "original code",
       "dependencies": ["src/realism.js"],
       "importStatus": "n/a — procedural",
-      "integrationStatus": "integrated — Milestone 1 uses procedural rig; replace with licensed GLTF when available"
+      "integrationStatus": "integrated — NPC/bot meshes + temporary player fallback when GLTF fails"
     },
     {
       "id": "traffic-vehicles",
@@ -70,19 +70,21 @@
       "licence": "CC-BY-4.0 — see public/models/characters/CesiumMan.LICENSE.md (Cesium trademark/logo excluded)",
       "dependencies": ["GLTFLoader", "SkeletonUtils", "src/assets/catalogue.js", "src/lobbyShowcase.js"],
       "importStatus": "present",
-      "integrationStatus": "integrated — lobby turntable only (Phase 2); attribution required; temporary stand-in until warzone-styled operator arrives",
+      "integrationStatus": "integrated — lobby turntable (Phase 2) + in-match player via matchCharacter (Phase 3); attribution required; temporary stand-in until warzone-styled operator arrives",
       "bytes": 438044,
       "clips": "one walk-style animation (no dedicated idle)"
     },
     {
       "id": "character-gltf-inmatch",
       "category": "character",
-      "path": "public/models/characters/ (in-match mesh not yet separate)",
-      "source": "required: licensed game-ready humanoid for humans.js / third-person",
-      "licence": "TBD — import only CC0 / purchased / explicitly licensed assets",
-      "dependencies": ["GLTFLoader", "compatible mixamo-style or custom rig"],
-      "importStatus": "missing",
-      "integrationStatus": "not started — Phase 3; in-match humans.js remains procedural"
+      "path": "public/models/characters/CesiumMan.glb",
+      "source": "Khronos glTF-Sample-Assets — Models/CesiumMan (© 2017 Cesium); shared with lobby",
+      "licence": "CC-BY-4.0 — see public/models/characters/CesiumMan.LICENSE.md",
+      "dependencies": ["GLTFLoader", "SkeletonUtils", "src/matchCharacter.js", "src/assets/catalogue.js"],
+      "importStatus": "present",
+      "integrationStatus": "integrated — streets third-person player; NPCs remain procedural; not warzone-styled",
+      "bytes": 438044,
+      "clips": "one walk-style animation; idle = paused walk; sprint = faster timeScale"
     },
     {
       "id": "vehicle-gltf",
