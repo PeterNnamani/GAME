@@ -2328,12 +2328,9 @@ function isBenignBrowserNoise(message) {
 }
 
 window.addEventListener('error', (err) => {
+  // Errors stay in the browser console — never mirrored into the game UI.
   const message = err?.message || err?.error?.message || '';
   if (isBenignBrowserNoise(message)) return;
-  const box = $('fatal');
-  if (!box) return;
-  box.classList.remove('hidden');
-  box.textContent = message || 'The simulation hit an error.';
 });
 
 window.addEventListener('unhandledrejection', (err) => {
@@ -2342,7 +2339,6 @@ window.addEventListener('unhandledrejection', (err) => {
   // Pointer lock often rejects without a user gesture in automated / focus-loss cases.
   if (/Pointer Lock|pointerlock|NotAllowedError/i.test(message) || isBenignBrowserNoise(message)) {
     err.preventDefault?.();
-    return;
   }
 });
 
@@ -2435,7 +2431,8 @@ if ($('mins-val')) $('mins-val').textContent = 'SESSION · 30 MIN · RESPAWN ON'
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = (now - last) / 1000;
+  const dt = Number.isFinite(raw) ? Math.min(0.05, Math.max(0, raw)) : 0;
   last = now;
   engine.update(dt);
   engine.consumeEvents().forEach(handleEvent);

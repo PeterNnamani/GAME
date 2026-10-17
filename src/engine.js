@@ -2629,13 +2629,18 @@ export function createEngine(canvas) {
   }
 
   function fly(dt) {
-    flyT += dt * 0.065;
     const n = flyPoints.length;
-    const f = flyT % n;
+    if (n < 2) return;
+    const step = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+    flyT += step * 0.065;
+    if (!Number.isFinite(flyT) || flyT < 0) flyT = 0;
+    // Positive modulo — JS `%` stays negative when flyT dips below 0.
+    const f = ((flyT % n) + n) % n;
     const i = Math.floor(f);
     const t = f - i;
-    const a = flyPoints[i % n];
+    const a = flyPoints[i];
     const b = flyPoints[(i + 1) % n];
+    if (!a || !b) return;
     camera.position.lerpVectors(a, b, t * t * (3 - 2 * t));
     camera.lookAt(0, 1.4, 0);
     camera.fov = 68;
