@@ -47,8 +47,9 @@ const ENEMY_NAMES = ['HALE', 'VOSS', 'BERG', 'QUINN', 'DIAZ', 'SHAW', 'MOSS', 'K
 const GANG_NAMES = ['ROC', 'DIME', 'LEX', 'VY', 'NOYA', 'KASH', 'JUNE', 'MICA'];
 
 export function createEngine(canvas) {
+  const maxRenderPixelRatio = () => Math.sqrt((3840 * 2160) / (window.innerWidth * window.innerHeight));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRenderPixelRatio()));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -2784,6 +2785,7 @@ export function createEngine(canvas) {
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRenderPixelRatio()));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   });
   window.addEventListener('keydown', (e) => {
