@@ -1,5 +1,10 @@
 /** Multiplayer map catalogue — metadata for mode → map selection. */
 
+/** Preview art under public/maps/ — labeled placeholders, not final map renders. */
+function mapPreview(id) {
+  return `maps/${id}.svg`;
+}
+
 export const PLAY_MAPS = [
   {
     id: 'meridian-skyline',
@@ -17,6 +22,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Mixed',
     complexity: 'Standard',
     status: 'playable',
+    preview: mapPreview('meridian-skyline'),
     legacyIds: ['downtown'],
   },
   {
@@ -35,6 +41,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Outdoor-heavy',
     complexity: 'Standard',
     status: 'playable',
+    preview: mapPreview('blackwater-docks'),
     legacyIds: ['port'],
   },
   {
@@ -53,6 +60,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Indoor-heavy',
     complexity: 'High',
     status: 'playable',
+    preview: mapPreview('ironworks'),
     legacyIds: ['industrial'],
   },
   {
@@ -62,8 +70,8 @@ export const PLAY_MAPS = [
     districtName: 'Old Quarter',
     tone: 'block',
     label: 'STREETS',
-    environment: 'Dense urban neighbourhood — alleys, courtyards, apartment interiors.',
-    modes: ['tdm', 'infil', 'hostage', 'gunfight'],
+    environment: 'Dense urban neighbourhood — alleys, courtyards, apartment interiors. Primary streets sandbox toward Cartel Safehouse.',
+    modes: ['tdm', 'infil', 'hostage', 'gunfight', 'streets'],
     players: '6v6',
     duration: '4–6 min',
     size: 'Small–Medium',
@@ -71,7 +79,10 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Mixed',
     complexity: 'High',
     status: 'playable',
+    preview: mapPreview('old-quarter'),
     legacyIds: ['residential'],
+    sandbox: true,
+    notes: 'Phase 6 focus slice — spawn markers + court apartment. Do not treat other maps as complete.',
   },
   {
     id: 'redline-garage',
@@ -89,6 +100,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Indoor',
     complexity: 'Standard',
     status: 'scaffold',
+    preview: mapPreview('redline-garage'),
   },
   {
     id: 'sentinel-ground',
@@ -106,6 +118,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Outdoor',
     complexity: 'Low',
     status: 'scaffold',
+    preview: mapPreview('sentinel-ground'),
   },
   {
     id: 'crown-estate',
@@ -123,6 +136,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Indoor-heavy',
     complexity: 'High',
     status: 'scaffold',
+    preview: mapPreview('crown-estate'),
   },
   {
     id: 'broken-bridge',
@@ -140,6 +154,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Outdoor',
     complexity: 'Standard',
     status: 'scaffold',
+    preview: mapPreview('broken-bridge'),
   },
   {
     id: 'desert-relay',
@@ -157,6 +172,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Outdoor',
     complexity: 'Standard',
     status: 'planned',
+    preview: mapPreview('desert-relay'),
   },
   {
     id: 'metroline',
@@ -174,6 +190,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Indoor',
     complexity: 'High',
     status: 'planned',
+    preview: mapPreview('metroline'),
   },
   {
     id: 'riverside-market',
@@ -191,6 +208,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Mixed',
     complexity: 'High',
     status: 'planned',
+    preview: mapPreview('riverside-market'),
   },
   {
     id: 'nightfall',
@@ -208,6 +226,7 @@ export const PLAY_MAPS = [
     indoorOutdoor: 'Mixed',
     complexity: 'High',
     status: 'planned',
+    preview: mapPreview('nightfall'),
   },
 ];
 

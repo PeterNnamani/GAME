@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>Warzone Underworld</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e11d2e' d='M16 3 29 28H3Z'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -64,7 +64,7 @@
       </div>
     </section>
 
-    <section id="screen-menu" class="screen hidden lobby-hub">
+    <section id="screen-menu" class="screen hidden lobby-hub home-mode">
       <header class="lobby-top">
         <button type="button" class="lobby-brand" data-act="lobby-panel" data-panel="home" aria-label="Lobby home">
           WARZONE <span>UNDERWORLD</span>
@@ -139,7 +139,7 @@
 
         <div class="lobby-stage">
           <div class="operator-stage" id="operator-stage" aria-hidden="true">
-            <canvas id="lobby-human" width="640" height="860"></canvas>
+            <canvas id="lobby-human" width="512" height="720"></canvas>
             <div class="operator-tag">
               <p class="eyebrow" id="outfit-tag">OPERATOR BLACK</p>
               <strong id="vehicle-tag">PHANTOM GT</strong>
@@ -337,6 +337,7 @@
                   <div class="loadout-stage">
                     <div class="loadout-hero" id="weapon-preview" aria-hidden="true">
                       <div class="loadout-hero-bg"></div>
+                      <canvas id="lobby-weapon" class="loadout-hero-canvas" width="960" height="540" aria-label="Selected weapon preview"></canvas>
                       <div class="loadout-hero-gun" id="weapon-sil"></div>
                     </div>
                     <div class="loadout-hero-copy">
@@ -417,6 +418,7 @@
                 <div class="garage-stage">
                   <div class="garage-hero" id="vehicle-preview" data-class="Sports Car">
                     <div class="garage-hero-sky" aria-hidden="true"></div>
+                    <canvas id="lobby-vehicle" class="garage-hero-canvas" width="960" height="540" aria-label="Selected vehicle preview"></canvas>
                     <div class="garage-hero-car" aria-hidden="true"></div>
                   </div>
 
@@ -933,6 +935,26 @@
         <div><b>Esc</b><span>Pause Menu</span></div>
       </div>
     </div>
+
+    <div id="touch-controls" role="group" aria-label="Touch game controls">
+      <div id="touch-look" aria-label="Drag to look"></div>
+      <div id="touch-stick" aria-label="Movement joystick">
+        <div class="touch-stick-ring"><i></i></div>
+        <small>MOVE</small>
+      </div>
+      <button type="button" class="touch-button touch-sprint" data-touch="sprint" aria-label="Hold to sprint">SPRINT</button>
+      <button type="button" class="touch-button touch-fire" data-touch="fire" aria-label="Hold to shoot">FIRE</button>
+      <button type="button" class="touch-button touch-aim" data-touch="aim" aria-label="Hold to aim">AIM</button>
+      <button type="button" class="touch-button touch-jump" data-touch="jump" aria-label="Jump">JUMP</button>
+      <button type="button" class="touch-button touch-crouch" data-touch="crouch" aria-label="Crouch">CROUCH</button>
+      <button type="button" class="touch-button touch-reload" data-touch="reload" aria-label="Reload">RELOAD</button>
+      <button type="button" class="touch-button touch-grenade" data-touch="grenade" aria-label="Throw grenade">GRENADE</button>
+      <button type="button" class="touch-button touch-tactical" data-touch="tactical" aria-label="Use tactical equipment">TACTICAL</button>
+      <button type="button" class="touch-button touch-interact" data-touch="interact" aria-label="Interact">USE</button>
+      <button type="button" class="touch-button touch-weapon" data-touch="weapon" aria-label="Switch weapon">WEAPON</button>
+      <button type="button" class="touch-button touch-pause" data-touch="pause" aria-label="Pause game">Ⅱ</button>
+    </div>
+    <div id="rotate-prompt"><strong>ROTATE YOUR DEVICE</strong><span>Landscape is required for play</span></div>
 
     <div id="hud-combat">
       <div id="ammo">

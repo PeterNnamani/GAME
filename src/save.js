@@ -38,6 +38,7 @@ export function defaultSave() {
     loadoutSlot: 0,
     loadoutCategory: 'primary',
     outfit: 'operator',
+    characterId: 'quaternius-viper',
     appearance: {
       face: 'face_a',
       hair: 'cap_black',

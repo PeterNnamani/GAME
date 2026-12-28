@@ -16,6 +16,9 @@ export const CITY_LAYOUT = {
     { x: 0, z: 50 },
     { x: 6, z: 54 },
     { x: -6, z: 52 },
+    // Old Quarter sandbox approach (streets / Cartel Safehouse readiness)
+    { x: -20, z: 24 },
+    { x: -16, z: 22 },
   ],
   military: [
     { x: 0, z: -56 },
@@ -126,33 +129,39 @@ function addBuilding(addBox, shoot, group, colliders, x, z, w, d, floors, mats, 
   const shell = style === 'brick' ? R.brick : style === 'plaster' ? R.plaster : mats.concrete;
   addBox(x, y, z, w, h, d, shell);
 
-  // Window facade strips on long faces
+  // Lit window bands + dark mullions (procedural facade — not photoreal GLB buildings)
   const winMat = R.facade;
+  const litWin = R.emissive(0xffd4a0, 0.22 + (Math.abs(x + z) % 5) * 0.04);
+  const mullion = mats.metal;
   const faceZ = d / 2 + 0.04;
   const faceX = w / 2 + 0.04;
   for (let f = 0; f < floors; f++) {
     const fy = f * floorH + floorH * 0.55;
+    const glass = (f % 3 === 0) ? litWin : winMat;
     if (w >= 6) {
-      const pane = part(new THREE.BoxGeometry(w * 0.88, floorH * 0.55, 0.06), winMat, x, fy, z + faceZ);
-      group.add(pane);
-      const paneB = part(new THREE.BoxGeometry(w * 0.88, floorH * 0.55, 0.06), winMat, x, fy, z - faceZ);
-      group.add(paneB);
+      group.add(part(new THREE.BoxGeometry(w * 0.88, floorH * 0.55, 0.06), glass, x, fy, z + faceZ));
+      group.add(part(new THREE.BoxGeometry(w * 0.88, floorH * 0.55, 0.06), winMat, x, fy, z - faceZ));
+      group.add(part(new THREE.BoxGeometry(0.05, floorH * 0.7, 0.08), mullion, x, fy, z + faceZ + 0.02));
     }
     if (d >= 6) {
-      const pane = part(new THREE.BoxGeometry(0.06, floorH * 0.55, d * 0.88), winMat, x + faceX, fy, z);
-      group.add(pane);
-      const paneB = part(new THREE.BoxGeometry(0.06, floorH * 0.55, d * 0.88), winMat, x - faceX, fy, z);
-      group.add(paneB);
+      group.add(part(new THREE.BoxGeometry(0.06, floorH * 0.55, d * 0.88), glass, x + faceX, fy, z));
+      group.add(part(new THREE.BoxGeometry(0.06, floorH * 0.55, d * 0.88), winMat, x - faceX, fy, z));
     }
   }
 
-  // Rooftop AC / water tank
+  // Rooftop AC / water tank / dish
   addBox(x + w * 0.2, h + 0.6, z, 1.4, 1.2, 1.4, mats.metal, false);
+  if (floors >= 3) {
+    addBox(x - w * 0.22, h + 0.35, z - d * 0.15, 1.1, 0.7, 1.1, mats.metal, false);
+  }
   if (floors >= 4) {
     addBox(x - w * 0.15, h + 0.9, z + d * 0.1, 0.8, 1.8, 0.8, mats.metal, false);
   }
-  // Street awning / ledge
+  // Street awning / ledge + curb planter strip
   addBox(x, 3.05, z + d / 2 + 0.35, w * 0.7, 0.12, 0.7, mats.metal, false);
+  if (w >= 8) {
+    addBox(x, 0.22, z + d / 2 + 0.85, w * 0.55, 0.35, 0.55, R.grass, false);
+  }
 }
 
 export function buildCity() {
@@ -197,6 +206,15 @@ export function buildCity() {
   ground.receiveShadow = true;
   group.add(ground);
 
+  // Soft horizon haze disk (cheap sky substitute — still procedural city)
+  const haze = new THREE.Mesh(
+    new THREE.CircleGeometry(95, 48),
+    new THREE.MeshBasicMaterial({ color: 0x6a5548, transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  haze.rotation.x = -Math.PI / 2;
+  haze.position.y = 0.008;
+  group.add(haze);
+
   plane(-54, 0, 40, 150, R.grass, 0.015);
   plane(58, 0, 36, 120, R.dirt, 0.015);
   plane(0, -56, 50, 36, mats.concrete, 0.015);
@@ -206,6 +224,9 @@ export function buildCity() {
   plane(0, -32, 80, 10, mats.road, 0.04);
   plane(36, 0, 10, 72, mats.road, 0.04);
   plane(-36, 0, 10, 72, mats.road, 0.04);
+  // Sidewalk ribbons along main axes
+  plane(0, 0, 18, 130, mats.concrete, 0.025);
+  plane(0, 0, 150, 18, mats.concrete, 0.026);
 
   // Lane markings
   for (let z = -60; z <= 60; z += 8) {
@@ -411,12 +432,15 @@ export function buildCity() {
   sign(20, 8, 'PLAZA', -Math.PI / 4);
   sign(-22, 8, 'OLD QUARTER', 0);
 
-  // Old Quarter — first playable district detail + enterable apartment shell (Suspect Arrest slice)
+  // Old Quarter — primary playable sandbox slice (Cartel Safehouse readiness).
+  // Distinct alleys + court apartment; NOT a complete 10-map set.
   const oldQuarterBlocks = [
     [-30, 18, 8, 7, 3, 'brick'],
     [-14, 20, 7, 6, 2, 'plaster'],
     [-26, 6, 6, 6, 2, 'brick'],
     [-12, 6, 7, 5, 3, 'plaster'],
+    [-34, 10, 5, 5, 2, 'brick'],
+    [-8, 16, 5, 6, 2, 'plaster'],
   ];
   for (const [x, z, w, d, floors, style] of oldQuarterBlocks) {
     addBuilding(addBox, shoot, group, colliders, x, z, w, d, floors, mats, R, style);
@@ -434,12 +458,41 @@ export function buildCity() {
   plane(ix, iz, 8.2, 8.2, R.wood, 0.04); // interior floor
   addBox(ix - 2.2, 0.7, iz - 1.5, 1.4, 1.4, 0.7, mats.crate, false);
   addBox(ix + 2.0, 0.55, iz + 1.2, 1.1, 1.1, 1.8, mats.metal, false);
+  // Safehouse staging props (Cartel Safehouse foundations — visual only until op ships)
+  addBox(ix + 1.5, 0.45, iz - 2.2, 0.9, 0.9, 0.55, mats.crate, false);
+  addBox(ix - 0.5, 0.9, iz + 0.5, 0.12, 1.6, 0.8, R.emissive(0xc45a3a, 0.25), false);
   const roomLight = new THREE.PointLight(0xffd9a8, 4.5, 14, 2);
   roomLight.position.set(ix, 2.4, iz);
   group.add(roomLight);
   // Clue props for Suspect Arrest (visual anchors; engine uses operation coords)
   addBox(-28, 0.9, 10, 0.08, 1.6, 1.1, R.emissive(0xd6b25e, 0.35), false);
   addBox(-18, 0.35, 18, 0.7, 0.35, 0.5, mats.crate, false);
+
+  // Visible spawn / rally markers for the Old Quarter sandbox (not fake map completeness).
+  function spawnMarker(x, z, color, labelY = 0.04) {
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.72, 28),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.set(x, labelY, z);
+    group.add(ringMesh);
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.08, 1.4, 8),
+      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.45 }),
+    );
+    post.position.set(x, 0.7, z);
+    post.castShadow = true;
+    group.add(post);
+  }
+  // Player / ally approach from plaza side of Old Quarter
+  spawnMarker(-20, 24, 0x3d8bfd);
+  spawnMarker(-16, 22, 0x3d8bfd);
+  // Hostile staging near alley mouth
+  spawnMarker(-28, 8, 0xe11d2e);
+  spawnMarker(-12, 10, 0xe11d2e);
+  // Safehouse door rally (amber)
+  spawnMarker(ix, iz + 5.2, 0xf0a030);
 
   // Pedestrian civilians standing around landmarks
   const civSpots = [
@@ -503,18 +556,38 @@ export function buildCity() {
     enemy: [...CITY_LAYOUT.military, ...CITY_LAYOUT.gang].filter((s) => !blocked(s.x, s.z, 0.4)),
   };
 
+  // Prefer Old Quarter ally spawns when present (sandbox focus).
+  const oqAlly = [
+    { x: -20, z: 24 },
+    { x: -16, z: 22 },
+    { x: -22, z: 20 },
+  ].filter((s) => !blocked(s.x, s.z, 0.4));
+  const oqEnemy = [
+    { x: -28, z: 8 },
+    { x: -12, z: 10 },
+    { x: -18, z: 6 },
+  ].filter((s) => !blocked(s.x, s.z, 0.4));
+
   return {
     group,
     colliders,
     shoot,
     waypoints: nodes,
-    spawns,
+    spawns: {
+      ally: oqAlly.length ? [...oqAlly, ...spawns.ally] : spawns.ally,
+      enemy: oqEnemy.length ? [...oqEnemy, ...spawns.enemy] : spawns.enemy,
+    },
     flags: [],
     targets: [],
-    interact: [],
+    interact: [
+      { id: 'oq-safehouse-door', x: ix, z: iz + 4.2, radius: 2.2, label: 'Court apartment' },
+      { id: 'oq-rally', x: -20, z: 24, radius: 2.5, label: 'Old Quarter rally' },
+    ],
     routes: [CITY_LAYOUT.ring],
     roads: [CITY_LAYOUT.ring],
-    mapName: 'Old Quarter · Meridian Metro',
+    mapName: 'Old Quarter · Streets Sandbox',
+    districtFocus: 'old-quarter',
+    sandboxNote: 'Primary playable slice toward Cartel Safehouse — other catalogue maps remain scaffolds.',
     worldSize: 74,
     dispose() {
       disposeGroup(group);

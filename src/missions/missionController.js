@@ -13,6 +13,17 @@ export const MissionPhase = {
   RESULTS: 'debrief',
 };
 
+/** Explicit legal transitions for the street / operations state machine. */
+export const MISSION_TRANSITIONS = {
+  [MissionPhase.IDLE]: [MissionPhase.NOTICE, MissionPhase.RINGING],
+  [MissionPhase.NOTICE]: [MissionPhase.RINGING, MissionPhase.IDLE],
+  [MissionPhase.RINGING]: [MissionPhase.DIALOGUE, MissionPhase.IDLE],
+  [MissionPhase.DIALOGUE]: [MissionPhase.BRIEFING, MissionPhase.IDLE],
+  [MissionPhase.BRIEFING]: [MissionPhase.ACTIVE, MissionPhase.IDLE],
+  [MissionPhase.ACTIVE]: [MissionPhase.DEBRIEF],
+  [MissionPhase.DEBRIEF]: [MissionPhase.IDLE],
+};
+
 const RING_TIMEOUT = 14;
 const COOLDOWN_AFTER_JOB = 14;
 const COOLDOWN_AFTER_DECLINE = 7;
@@ -72,6 +83,19 @@ export function createMissionController(jobs = defaultMissionPool()) {
   let jobsDone = 0;
   let lastNotice = null;
   let pendingForced = null;
+  /** @type {{ from: string, to: string, at: number, reason: string }[]} */
+  const phaseLog = [];
+
+  function setPhase(next, reason = '') {
+    if (next === phase) return;
+    const allowed = MISSION_TRANSITIONS[phase] || [];
+    if (!allowed.includes(next)) {
+      console.warn(`[missionController] illegal transition ${phase} → ${next} (${reason})`);
+    }
+    phaseLog.push({ from: phase, to: next, at: performance.now?.() || Date.now(), reason });
+    if (phaseLog.length > 24) phaseLog.shift();
+    phase = next;
+  }
 
   function emit(type, payload = {}) {
     return { type, phase, ...payload };
@@ -104,6 +128,24 @@ export function createMissionController(jobs = defaultMissionPool()) {
       jobsDone = 0;
       lastNotice = null;
       pendingForced = null;
+      phaseLog.length = 0;
+    },
+
+    /** Whether a named phase is a legal next step from the current phase. */
+    canTransition(to) {
+      return (MISSION_TRANSITIONS[phase] || []).includes(to);
+    },
+
+    getPhaseLog() {
+      return phaseLog.slice();
+    },
+
+    getStateMachine() {
+      return {
+        phase,
+        transitions: MISSION_TRANSITIONS,
+        recent: phaseLog.slice(-8),
+      };
     },
 
     /** Queue a specific operation / job to ring next (Operations panel deploy). */
@@ -155,7 +197,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
         cooldownT -= dt;
         if (prev > 3.2 && cooldownT <= 3.2 && !lastNotice) {
           lastNotice = 'contact';
-          phase = MissionPhase.NOTICE;
+          setPhase(MissionPhase.NOTICE, 'notice');
           noticeT = NOTICE_HOLD;
           return emit('notice', {
             title: 'NEW INTELLIGENCE AVAILABLE',
@@ -166,7 +208,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
           const def = nextDef();
           if (!def) return null;
           call = { ...def };
-          phase = MissionPhase.RINGING;
+          setPhase(MissionPhase.RINGING, 'cooldown-elapsed');
           ringT = RING_TIMEOUT;
           lastNotice = null;
           return emit('ring', { call });
@@ -178,12 +220,12 @@ export function createMissionController(jobs = defaultMissionPool()) {
         if (noticeT <= 0) {
           const def = nextDef();
           if (!def) {
-            phase = MissionPhase.IDLE;
+            setPhase(MissionPhase.IDLE, 'notice-empty');
             cooldownT = COOLDOWN_AFTER_DECLINE;
             return null;
           }
           call = { ...def };
-          phase = MissionPhase.RINGING;
+          setPhase(MissionPhase.RINGING, 'notice-hold');
           ringT = RING_TIMEOUT;
           lastNotice = null;
           return emit('ring', { call });
@@ -196,7 +238,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
           if (call?.mandatory) {
             // Mandatory calls re-queue quickly rather than vanishing forever.
             clearCall();
-            phase = MissionPhase.IDLE;
+            setPhase(MissionPhase.IDLE, 'mandatory-timeout');
             cooldownT = 4;
             lastNotice = null;
             return emit('declined', { reason: 'timeout', call: null, mandatory: true });
@@ -216,7 +258,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
     /** Accept incoming call → dialogue (does not activate mission). */
     acceptRing() {
       if (phase !== MissionPhase.RINGING || !call) return null;
-      phase = MissionPhase.DIALOGUE;
+      setPhase(MissionPhase.DIALOGUE, 'accept-ring');
       ringT = 0;
       return emit('dialogue', { call });
     },
@@ -224,7 +266,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
     /** Continue from dialogue → mission briefing card. */
     continueDialogue() {
       if (phase !== MissionPhase.DIALOGUE || !call) return null;
-      phase = MissionPhase.BRIEFING;
+      setPhase(MissionPhase.BRIEFING, 'continue-dialogue');
       return emit('briefing', { call });
     },
 
@@ -238,7 +280,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
       }
       const was = call;
       clearCall();
-      phase = MissionPhase.IDLE;
+      setPhase(MissionPhase.IDLE, reason);
       callIndex = (callIndex + 1) % Math.max(1, jobs.length);
       cooldownT = COOLDOWN_AFTER_DECLINE;
       lastNotice = null;
@@ -250,7 +292,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
       if (phase !== MissionPhase.BRIEFING || !call) return null;
       job = cloneJob(call);
       clearCall();
-      phase = MissionPhase.ACTIVE;
+      setPhase(MissionPhase.ACTIVE, 'accept-mission');
       callIndex = (callIndex + 1) % Math.max(1, jobs.length);
       return emit('activate', { job });
     },
@@ -266,7 +308,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
       }
       const was = call;
       clearCall();
-      phase = MissionPhase.IDLE;
+      setPhase(MissionPhase.IDLE, 'defer');
       callIndex = (callIndex + 1) % Math.max(1, jobs.length);
       cooldownT = COOLDOWN_AFTER_DECLINE;
       lastNotice = null;
@@ -311,7 +353,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
         },
       };
       job = null;
-      phase = MissionPhase.DEBRIEF;
+      setPhase(MissionPhase.DEBRIEF, 'complete');
       return emit('results', { results, job: finished });
     },
 
@@ -344,7 +386,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
         },
       };
       job = null;
-      phase = MissionPhase.DEBRIEF;
+      setPhase(MissionPhase.DEBRIEF, 'fail');
       return emit('results', { results, job: finished });
     },
 
@@ -352,7 +394,7 @@ export function createMissionController(jobs = defaultMissionPool()) {
       if (phase !== MissionPhase.DEBRIEF) return null;
       const was = results;
       results = null;
-      phase = MissionPhase.IDLE;
+      setPhase(MissionPhase.IDLE, 'dismiss-debrief');
       cooldownT = COOLDOWN_AFTER_JOB;
       lastNotice = null;
       return emit('explore', { results: was });

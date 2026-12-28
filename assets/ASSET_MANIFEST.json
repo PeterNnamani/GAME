@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "notes": "Honest inventory. Phase 3 wires CesiumMan.glb into in-match third-person via matchCharacter.js; NPCs stay procedural. Vehicles/weapons/environments still missing GLBs.",
+  "version": 2,
+  "notes": "Real loadout pass: Quaternius CC0 weapons + operators, Kenney CC0 vehicles, BAMEN CC-BY soldier option. Cesium samples retained as legacy. Procedural only for knife/RPG/moto/heli and missing slots.",
   "assets": [
     {
       "id": "lobby-backdrop",
@@ -8,123 +8,149 @@
       "path": "public/lobby.jpg",
       "source": "project local",
       "licence": "unverified — treat as project-owned placeholder until cleared",
-      "dependencies": [],
       "importStatus": "present",
       "integrationStatus": "integrated"
     },
     {
-      "id": "poster",
-      "category": "ui",
-      "path": "public/poster.jpg",
-      "source": "project local",
-      "licence": "unverified — treat as project-owned placeholder until cleared",
-      "dependencies": [],
-      "importStatus": "present",
-      "integrationStatus": "integrated"
-    },
-    {
-      "id": "bg-theme",
-      "category": "audio",
-      "path": "public/audio/gmaesound.mp3",
-      "source": "project local",
-      "licence": "unverified — treat as project-owned placeholder until cleared",
-      "dependencies": [],
-      "importStatus": "present",
-      "integrationStatus": "integrated"
-    },
-    {
-      "id": "player-human",
+      "id": "char-quaternius-viper",
       "category": "character",
-      "path": "src/humans.js (procedural)",
-      "source": "procedural Three.js geometry",
-      "licence": "original code",
-      "dependencies": ["src/realism.js"],
-      "importStatus": "n/a — procedural",
-      "integrationStatus": "integrated — NPC/bot meshes + temporary player fallback when GLTF fails"
-    },
-    {
-      "id": "traffic-vehicles",
-      "category": "vehicle",
-      "path": "src/city.js createTrafficCar (procedural)",
-      "source": "procedural Three.js geometry",
-      "licence": "original code",
-      "dependencies": ["src/realism.js", "src/humans.js"],
-      "importStatus": "n/a — procedural",
-      "integrationStatus": "integrated — drivable with enter/exit, steering, brake, reverse"
-    },
-    {
-      "id": "city-district",
-      "category": "environment",
-      "path": "src/city.js buildCity (procedural)",
-      "source": "procedural Three.js city kit",
-      "licence": "original code",
-      "dependencies": ["src/world.js"],
-      "importStatus": "n/a — procedural",
-      "integrationStatus": "integrated — compact district with collision"
-    },
-    {
-      "id": "lobby-operator",
-      "category": "character",
-      "path": "public/models/characters/CesiumMan.glb",
-      "source": "Khronos glTF-Sample-Assets — Models/CesiumMan (© 2017 Cesium)",
-      "licence": "CC-BY-4.0 — see public/models/characters/CesiumMan.LICENSE.md (Cesium trademark/logo excluded)",
-      "dependencies": ["GLTFLoader", "SkeletonUtils", "src/assets/catalogue.js", "src/lobbyShowcase.js"],
+      "path": "public/models/characters/QuaterniusViper.glb",
+      "source": "Quaternius Ultimate Modular Women — Soldier (CC0)",
+      "licence": "CC0-1.0 — see QuaterniusOperators.LICENSE.md",
+      "bytes": 4088404,
       "importStatus": "present",
-      "integrationStatus": "integrated — lobby turntable (Phase 2) + in-match player via matchCharacter (Phase 3); attribution required; temporary stand-in until warzone-styled operator arrives",
-      "bytes": 438044,
-      "clips": "one walk-style animation (no dedicated idle)"
+      "integrationStatus": "integrated — default lobby + in-match operator"
     },
     {
-      "id": "character-gltf-inmatch",
+      "id": "char-quaternius-jackal",
+      "category": "character",
+      "path": "public/models/characters/QuaterniusJackal.glb",
+      "source": "Quaternius Ultimate Modular Women — Punk (CC0)",
+      "licence": "CC0-1.0",
+      "bytes": 3529968,
+      "importStatus": "present",
+      "integrationStatus": "integrated — alternate operator"
+    },
+    {
+      "id": "char-bamen-soldier",
+      "category": "character",
+      "path": "public/models/characters/BamenSoldier.glb",
+      "source": "BAMEN FREE Military Soldier RIGGED (Sketchfab)",
+      "licence": "CC-BY-4.0 — attribution required — see BamenSoldier.LICENSE.md",
+      "bytes": 3246780,
+      "importStatus": "present",
+      "integrationStatus": "integrated — male military option"
+    },
+    {
+      "id": "char-quaternius-roster",
+      "category": "character",
+      "path": "public/models/characters/Quaternius*.glb",
+      "source": "Quaternius Ultimate Modular Men/Women (CC0)",
+      "licence": "CC0-1.0 — see QuaterniusOperators.LICENSE.md",
+      "importStatus": "present",
+      "integrationStatus": "integrated — 10 additional operators (SWAT, Ranger, Pathfinder, Reaper, Agent, Shadow, Liaison, Spectre, Hazmat, Sapper)",
+      "files": [
+        "QuaterniusSwat.glb",
+        "QuaterniusRanger.glb",
+        "QuaterniusPathfinder.glb",
+        "QuaterniusReaper.glb",
+        "QuaterniusAgent.glb",
+        "QuaterniusShadow.glb",
+        "QuaterniusLiaison.glb",
+        "QuaterniusSpectre.glb",
+        "QuaterniusHazmat.glb",
+        "QuaterniusSapper.glb"
+      ]
+    },
+    {
+      "id": "lobby-operator-legacy",
       "category": "character",
       "path": "public/models/characters/CesiumMan.glb",
-      "source": "Khronos glTF-Sample-Assets — Models/CesiumMan (© 2017 Cesium); shared with lobby",
-      "licence": "CC-BY-4.0 — see public/models/characters/CesiumMan.LICENSE.md",
-      "dependencies": ["GLTFLoader", "SkeletonUtils", "src/matchCharacter.js", "src/assets/catalogue.js"],
-      "importStatus": "present",
-      "integrationStatus": "integrated — streets third-person player; NPCs remain procedural; not warzone-styled",
+      "source": "Khronos CesiumMan",
+      "licence": "CC-BY-4.0",
       "bytes": 438044,
-      "clips": "one walk-style animation; idle = paused walk; sprint = faster timeScale"
+      "importStatus": "present",
+      "integrationStatus": "legacy sample only — not default"
     },
     {
-      "id": "vehicle-gltf",
-      "category": "vehicle",
-      "path": "public/models/vehicles/ (directory ready, no GLB)",
-      "source": "required: licensed game-ready car with wheels",
-      "licence": "TBD",
-      "dependencies": ["GLTFLoader"],
-      "importStatus": "missing",
-      "integrationStatus": "not started — procedural car remains the playable vehicle"
-    },
-    {
-      "id": "weapon-gltf",
+      "id": "weapons-quaternius-set",
       "category": "weapon",
-      "path": "public/models/weapons/ (directory ready, no GLB)",
-      "source": "required: licensed weapon meshes",
-      "licence": "TBD",
-      "dependencies": ["GLTFLoader"],
-      "importStatus": "missing",
-      "integrationStatus": "not started — procedural guns in realism.js"
+      "path": "public/models/weapons/*.glb",
+      "source": "Quaternius Ultimate Guns / Poly Pizza Assault Rifle",
+      "licence": "CC0-1.0 — see QuaterniusGuns.LICENSE.md + AssaultRifle.LICENSE.md",
+      "importStatus": "present",
+      "integrationStatus": "integrated — carbine ak47 smg scar dmr kar98 lmg(temp) pistol deagle; knife/rpg procedural",
+      "files": [
+        "AssaultRifle.glb",
+        "AK74.glb",
+        "SCARL.glb",
+        "MP5.glb",
+        "M24.glb",
+        "AWM.glb",
+        "M3A1.glb",
+        "P226.glb",
+        "M1911.glb",
+        "VSS.glb"
+      ]
+    },
+    {
+      "id": "vehicles-kenney-car-kit",
+      "category": "vehicle",
+      "path": "public/models/vehicles/Kenney*.glb",
+      "source": "Kenney Car Kit https://kenney.nl/assets/car-kit",
+      "licence": "CC0-1.0 — see KenneyCarKit.LICENSE.md",
+      "importStatus": "present",
+      "integrationStatus": "integrated — garage + match selected vehicle + traffic variety; moto/heli procedural",
+      "files": [
+        "KenneySedan.glb",
+        "KenneySedanSports.glb",
+        "KenneySUV.glb",
+        "KenneySUVLuxury.glb",
+        "KenneyTruck.glb",
+        "KenneyVan.glb",
+        "KenneyPolice.glb",
+        "KenneyRace.glb",
+        "KenneyHatchbackSports.glb",
+        "KenneyTaxi.glb",
+        "Textures/colormap.png"
+      ]
+    },
+    {
+      "id": "vehicle-gltf-legacy",
+      "category": "vehicle",
+      "path": "public/models/vehicles/CesiumMilkTruck.glb",
+      "source": "Khronos CesiumMilkTruck",
+      "licence": "CC-BY-4.0",
+      "bytes": 369980,
+      "importStatus": "present",
+      "integrationStatus": "legacy — garage prefers Kenney"
+    },
+    {
+      "id": "map-previews",
+      "category": "ui",
+      "path": "public/maps/*.svg",
+      "source": "project-generated labeled placeholders",
+      "licence": "original placeholders",
+      "importStatus": "present",
+      "integrationStatus": "integrated"
+    },
+    {
+      "id": "weapon-procedural",
+      "category": "weapon",
+      "path": "src/realism.js createWorldGun",
+      "source": "procedural",
+      "licence": "original code",
+      "importStatus": "n/a",
+      "integrationStatus": "fallback for knife/rpg + load failures"
     },
     {
       "id": "environment-gltf",
       "category": "environment",
-      "path": "public/models/environments/ (directory ready, no GLB)",
-      "source": "required: licensed environment props / tiles",
+      "path": "public/models/environments/",
+      "source": "TBD",
       "licence": "TBD",
-      "dependencies": ["GLTFLoader"],
       "importStatus": "missing",
-      "integrationStatus": "not started — procedural city/world remains"
-    },
-    {
-      "id": "phone-ringtone",
-      "category": "audio",
-      "path": "src/audio.js ringPulse (procedural synth)",
-      "source": "Web Audio API synthesis",
-      "licence": "original code",
-      "dependencies": [],
-      "importStatus": "n/a — procedural",
-      "integrationStatus": "integrated"
+      "integrationStatus": "not started"
     }
   ]
 }

@@ -3,8 +3,24 @@ import { buildRange, buildYard } from './world.js';
 import { buildCity, createTrafficCar, CITY_LAYOUT } from './city.js';
 import { createHuman, attachHands } from './humans.js';
 import { createMatchCharacter } from './matchCharacter.js';
+import { createMatchVehicle } from './matchVehicle.js';
+import { resolveVehicleModelId } from './assets/catalogue.js';
+import { createMatchWeapon } from './matchWeapon.js';
 import { buildDetailedViewmodel, createWorldGun } from './realism.js';
 import { DEATH_TIPS, WEAPONS, LETHALS } from './catalog.js';
+import {
+  createAmmoState,
+  beginReload,
+  tickReload,
+  tryConsumeRound,
+  shotInterval,
+  computeSpread,
+  applyRecoil,
+  applySpreadToDir,
+  canSemiFire,
+  visualKindFor,
+  audioKindFor,
+} from './weapons/index.js';
 import { createMissionController, MissionPhase, defaultMissionPool } from './missions/missionController.js';
 import { getOperation, operationAsJob } from './missions/operations.js';
 import {
@@ -102,6 +118,7 @@ export function createEngine(canvas) {
     }));
     s.visible = false;
     s.userData.life = 0;
+    s.raycast = () => {}; // FX only — avoid Sprite.raycast without camera / hit noise
     fx.add(s);
     puffs.push(s);
   }
@@ -127,8 +144,27 @@ export function createEngine(canvas) {
   matchChar.setVisible(false);
   actors.add(matchChar.group);
 
+  // Phase 5/6: dual-weapon carry (active in hands, secondary on back).
+  const matchWeapon = createMatchWeapon({ weaponId: 'carbine' });
+  matchWeapon.attachTo(matchChar);
+  matchWeapon.setVisible(false);
+
   function rebuildPlayerLook(look, gunKind = 'rifle') {
     matchChar.rebuildLook(look || null, gunKind);
+    matchWeapon.attachTo(matchChar);
+  }
+
+  function syncHeldWeapon(weaponId) {
+    const id = weaponId || gun()?.def?.id || 'carbine';
+    // Prefer slot switch animation when id matches an equipped slot.
+    const primary = player.weapons[0]?.def?.id;
+    const secondary = player.weapons[1]?.def?.id;
+    if (id === primary) matchWeapon.setActiveSlot(0);
+    else if (id === secondary) matchWeapon.setActiveSlot(1);
+    else {
+      matchWeapon.setWeapon(id);
+      matchWeapon.attachTo(matchChar);
+    }
   }
 
   const bodyGeo = {
@@ -158,6 +194,7 @@ export function createEngine(canvas) {
   const STREETS_MINUTES = 30;
 
   const raycaster = new THREE.Raycaster();
+  raycaster.camera = camera; // required for THREE.Sprite.raycast (muzzle flash under actors)
   const _o = new THREE.Vector3();
   const _d = new THREE.Vector3();
   const _end = new THREE.Vector3();
@@ -242,10 +279,7 @@ export function createEngine(canvas) {
   }
 
   function worldGunKind(id) {
-    const key = viewmodelKey(id);
-    if (key === 'carbine') return 'rifle';
-    if (key === 'knife') return 'knife';
-    return key || 'rifle';
+    return visualKindFor(id);
   }
 
   function pickBotWeapon(look, index) {
@@ -255,14 +289,7 @@ export function createEngine(canvas) {
   }
 
   function makeWeaponState(def, mag, reserve) {
-    return {
-      def,
-      mag: mag == null ? def.mag : Math.max(0, Math.floor(mag)),
-      reserve: reserve == null ? def.reserve : Math.max(0, Math.floor(reserve)),
-      cd: 0,
-      reloading: false,
-      reloadT: 0,
-    };
+    return createAmmoState(def, mag, reserve);
   }
 
   const grenadeGeo = new THREE.SphereGeometry(0.09, 8, 8);
@@ -307,6 +334,9 @@ export function createEngine(canvas) {
     death: null,
     bodyYaw: 0,
     walkPhase: 0,
+    sprintStamina: 1,
+    sprintRamp: 0,
+    wishSpeed: 0,
   };
   let spec = null;
   let garageVehicle = {
@@ -318,8 +348,9 @@ export function createEngine(canvas) {
     accent: '#e11d2e',
   };
 
+  /** Third-person + matchCharacter GLB for every active match/mission (not lobby menu). */
   function isThirdPerson() {
-    return mode === 'streets';
+    return mode !== 'menu';
   }
 
   const flyPoints = [
@@ -378,24 +409,27 @@ export function createEngine(canvas) {
     scene.add(world.group);
     mapKind = kind;
     if (kind === 'city') {
-      // Golden-hour open world — denser contrast like a GTA dusk skyline
-      scene.background = new THREE.Color(0x2a3548);
-      scene.fog.color.set(0x4a3e36);
-      scene.fog.near = 35;
-      scene.fog.far = 155;
-      ambient.intensity = 0.38;
-      hemi.color.set(0xffc49a);
-      hemi.groundColor.set(0x3a3328);
-      hemi.intensity = 0.75;
-      sun.color.set(0xffb066);
-      sun.intensity = 2.25;
-      sun.position.set(-36, 32, 48);
-      sun.shadow.camera.left = -90;
-      sun.shadow.camera.right = 90;
-      sun.shadow.camera.top = 90;
-      sun.shadow.camera.bottom = -90;
-      sun.shadow.camera.far = 220;
-      fill.intensity = 0.22;
+      // Dusky open-world grade — keep Old Quarter identity, richer depth/fog
+      scene.background = new THREE.Color(0x243044);
+      scene.fog.color.set(0x5a4a3e);
+      scene.fog.near = 28;
+      scene.fog.far = 168;
+      ambient.intensity = 0.32;
+      hemi.color.set(0xffc8a0);
+      hemi.groundColor.set(0x2e2820);
+      hemi.intensity = 0.82;
+      sun.color.set(0xffa858);
+      sun.intensity = 2.55;
+      sun.position.set(-42, 28, 52);
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.camera.left = -95;
+      sun.shadow.camera.right = 95;
+      sun.shadow.camera.top = 95;
+      sun.shadow.camera.bottom = -95;
+      sun.shadow.camera.far = 240;
+      fill.color.set(0x6a90c8);
+      fill.intensity = 0.35;
+      renderer.toneMappingExposure = 1.28;
     } else {
       scene.background = new THREE.Color(0x9eb0bc);
       scene.fog.color.set(0x9eb0bc);
@@ -413,7 +447,9 @@ export function createEngine(canvas) {
       sun.shadow.camera.top = 48;
       sun.shadow.camera.bottom = -48;
       sun.shadow.camera.far = 130;
+      fill.color.set(0xc5d4e4);
       fill.intensity = 0.28;
+      renderer.toneMappingExposure = 1.22;
     }
     sun.shadow.camera.updateProjectionMatrix();
     bakeMinimap();
@@ -756,14 +792,18 @@ export function createEngine(canvas) {
     playerBody.scale.set(1, Math.max(0.4, player.height / STAND), 1);
     playerBody.visible = mode !== 'menu' && !player.down && !driving;
 
-    const showAvatar = isThirdPerson() && mode !== 'menu' && !player.down && !driving;
+    // Visible in all missions/modes once match starts; hide only in menu, while driving, or if TPP off.
+    const showAvatar = isThirdPerson() && !driving;
     matchChar.setVisible(showAvatar);
+    matchWeapon.setVisible(showAvatar && !player.down);
     if (!showAvatar) return;
 
     const sp = Math.hypot(player.vel.x, player.vel.z);
-    const moving = sp > 0.55 && player.onGround && player.sliding <= 0;
-    const sprinting = (keys.ShiftLeft || keys.ShiftRight) && sp > 5
-      && !player.crouched && player.ads < 0.4 && player.sliding <= 0;
+    const moving = sp > 0.4 && player.onGround && player.sliding <= 0;
+    const wantSprint = (keys.ShiftLeft || keys.ShiftRight) && sp > 3.2
+      && !player.crouched && player.ads < 0.4 && player.sliding <= 0
+      && player.sprintStamina > 0.08;
+    const sprinting = wantSprint && player.sprintRamp > 0.35;
     let faceYaw = player.yaw;
     if (moving && player.ads < 0.35 && !firing) {
       faceYaw = Math.atan2(-player.vel.x, -player.vel.z);
@@ -774,6 +814,7 @@ export function createEngine(canvas) {
     player.bodyYaw += diff * Math.min(1, dt * (player.ads > 0.4 || firing ? 14 : 8));
 
     const crouchY = player.crouched || player.sliding > 0 ? -0.42 : 0;
+    const held = gun();
     matchChar.sync(dt, {
       x: player.pos.x,
       y: crouchY,
@@ -785,7 +826,16 @@ export function createEngine(canvas) {
       crouched: player.crouched || player.sliding > 0,
       ads: player.ads,
       firing,
+      reloading: !!held?.reloading,
       onGround: player.onGround,
+      drawReach: matchWeapon.getDrawReach?.() || 0,
+    });
+    matchWeapon.sync(dt, {
+      ads: player.ads,
+      firing,
+      reloading: !!held?.reloading,
+      pitch: player.pitch,
+      kick: player.kick,
     });
   }
 
@@ -821,12 +871,20 @@ export function createEngine(canvas) {
       } else break;
     }
 
-    _cam.set(cx, cy, cz);
-    camera.position.lerp(_cam, 1 - Math.exp(-16 * dt));
+    // Soft camera lag + light bob when moving (third-person feel).
+    const spMove = Math.hypot(player.vel.x, player.vel.z);
+    player.walkPhase = (player.walkPhase || 0) + dt * (spMove > 5.5 ? 11 : spMove > 1 ? 7.5 : 0);
+    const bob = Math.sin(player.walkPhase) * Math.min(1, spMove / 6) * 0.045;
+    const lag = 1 - Math.exp(-(spMove > 6 ? 11 : 14) * dt);
+    _cam.set(cx, cy + bob, cz);
+    camera.position.lerp(_cam, lag);
+    // Subtle lateral lag opposite to strafe velocity.
+    camera.position.x += player.vel.x * dt * -0.04;
+    camera.position.z += player.vel.z * dt * -0.04;
     const lookDist = THREE.MathUtils.lerp(10, 16, ads);
     _look.set(
       player.pos.x + fx * lookDist,
-      player.pos.y + 1.35 + Math.sin(pitch) * 7,
+      player.pos.y + 1.35 + Math.sin(pitch) * 7 + bob * 0.35,
       player.pos.z + fz * lookDist,
     );
     camera.lookAt(_look);
@@ -862,6 +920,7 @@ export function createEngine(canvas) {
       muzzleLight.intensity = 5;
       const vm = viewmodels[viewmodelKey(gun()?.def.id)];
       if (vm) vm.flash = 0.05;
+      matchWeapon.pulseFlash(0.05);
     }
   }
 
@@ -985,6 +1044,7 @@ export function createEngine(canvas) {
     announce(g.def.name);
     toast(`${g.def.name} equipped. 1 / 2 switch. Walk over a drop and press F.`);
     sfx('reload');
+    syncHeldWeapon(gun()?.def?.id);
   }
 
   function eliminate(bot, spec, head) {
@@ -1283,11 +1343,8 @@ export function createEngine(canvas) {
 
   function startReload() {
     const w = gun();
-    if (!w || w.def.melee || w.reloading || player.down || phase !== 'live') return;
-    if (w.mag >= w.def.mag || w.reserve <= 0) return;
-    w.reloading = true;
-    w.reloadT = w.def.reload * (perk.reload || 1);
-    sfx('reload');
+    if (!w || player.down || phase !== 'live') return;
+    if (beginReload(w, perk.reload || 1)) sfx('reload');
   }
 
   function firePlayer() {
@@ -1295,9 +1352,9 @@ export function createEngine(canvas) {
     if (!w || player.down || phase !== 'live' || ended || paused) return;
     if (w.reloading) return;
     if (w.cd > 0) return;
-    if (!w.def.auto && semiLatch) return;
+    if (!canSemiFire(!!w.def.auto, semiLatch)) return;
     semiLatch = true;
-    w.cd = 60 / w.def.rpm;
+    w.cd = shotInterval(w.def);
     if (w.def.melee) {
       const dir = camDir(new THREE.Vector3());
       const eyeY = player.pos.y + player.height - 0.2;
@@ -1317,21 +1374,22 @@ export function createEngine(canvas) {
       sfx('hit');
       return;
     }
-    if (w.mag <= 0) {
+    const ammo = tryConsumeRound(w);
+    if (ammo === 'dry') {
       sfx('dry');
       startReload();
       return;
     }
-    w.mag -= 1;
-    const spreadBase = THREE.MathUtils.lerp(w.def.spread, w.def.adsSpread, player.ads);
+    if (ammo === 'blocked') return;
     const speed = Math.hypot(player.vel.x, player.vel.z);
-    let spread = spreadBase * (1 + speed * 0.09);
-    if (player.crouched && player.onGround) spread *= 0.72;
-    if (!player.onGround) spread *= 1.7;
+    const spread = computeSpread(w.def, {
+      ads: player.ads,
+      speed,
+      crouched: player.crouched && player.onGround,
+      airborne: !player.onGround,
+    });
     const dir = camDir(new THREE.Vector3());
-    dir.x += (Math.random() - 0.5) * spread;
-    dir.y += (Math.random() - 0.5) * spread;
-    dir.z += (Math.random() - 0.5) * spread;
+    applySpreadToDir(dir, spread);
     const eyeY = player.pos.y + player.height - 0.12;
     discharge(player.pos.x, eyeY, player.pos.z, dir.x, dir.y, dir.z, {
       player: true,
@@ -1345,10 +1403,9 @@ export function createEngine(canvas) {
       color: 0xffe3a8,
       ignoreId: 'player',
     });
-    player.kick += w.def.recoil * (player.ads > 0.5 ? 0.62 : 1);
-    player.kickYaw += (Math.random() - 0.5) * w.def.recoil * 0.65;
+    applyRecoil(player, w.def, player.ads);
     noise(player.pos.x, player.pos.z, 16);
-    sfx('shot', w.def.id);
+    sfx('shot', audioKindFor(w.def.id));
     if (w.mag <= 0) startReload();
   }
 
@@ -1518,7 +1575,10 @@ export function createEngine(canvas) {
   }
 
   function clearCars() {
-    for (const car of cars) traffic.remove(car.group);
+    for (const car of cars) {
+      car.meshApi?.dispose?.();
+      traffic.remove(car.group);
+    }
     cars = [];
     for (const f of flee) scene.remove(f.group);
     flee = [];
@@ -1531,10 +1591,35 @@ export function createEngine(canvas) {
     const ring = world.routes?.[0];
     if (!ring) return;
     const colors = [0x111418, 0xc0392b, 0xf4f1ea, 0x1a3a6b, 0xb8860b, 0x2f4a32, 0x4a3728];
+    const playerModel = resolveVehicleModelId(garageVehicle);
+    const trafficModels = [
+      'kenney-sedan', 'kenney-taxi', 'kenney-suv', 'kenney-van', 'kenney-hatchback', 'kenney-sedan-sports',
+    ];
     for (let i = 0; i < colors.length; i++) {
-      const mesh = createTrafficCar(colors[i]);
+      // First car = player's selected garage mesh; next few = varied Kenney GLBs; rest procedural.
+      let mesh;
+      if (i === 0 && playerModel) {
+        mesh = createMatchVehicle({
+          color: colors[i],
+          preferGltf: true,
+          modelId: playerModel,
+          catalogId: garageVehicle.id,
+          category: garageVehicle.category,
+        });
+      } else if (i > 0 && i < 4) {
+        mesh = createMatchVehicle({
+          color: colors[i],
+          preferGltf: true,
+          modelId: trafficModels[(i - 1) % trafficModels.length],
+        });
+      } else {
+        mesh = createTrafficCar(colors[i]);
+      }
       const car = {
-        ...mesh,
+        group: mesh.group,
+        wheels: mesh.wheels,
+        driver: mesh.driver,
+        meshApi: mesh.getLoadState ? mesh : null,
         route: ring,
         i: i % ring.length,
         u: (i * 0.17) % 1,
@@ -1595,6 +1680,15 @@ export function createEngine(canvas) {
     car.freed = true;
     car.cruise = 0;
     car.speed = 0;
+    // Swap to the player's selected garage mesh when possible.
+    const want = resolveVehicleModelId(garageVehicle);
+    if (want && car.meshApi?.setModel) {
+      Promise.resolve(car.meshApi.setModel({
+        modelId: want,
+        id: garageVehicle.id,
+        category: garageVehicle.category,
+      })).then(() => paintCar(car, garageVehicle.color, garageVehicle.accent));
+    }
     paintCar(car, garageVehicle.color, garageVehicle.accent);
     const human = car.driver.group;
     car.group.remove(human);
@@ -1957,16 +2051,7 @@ export function createEngine(canvas) {
     const w = gun();
     if (w) {
       w.cd = Math.max(0, w.cd - dt);
-      if (w.reloading) {
-        w.reloadT -= dt;
-        if (w.reloadT <= 0) {
-          const need = w.def.mag - w.mag;
-          const take = Math.min(need, w.reserve);
-          w.mag += take;
-          w.reserve -= take;
-          w.reloading = false;
-        }
-      }
+      tickReload(w, dt);
     }
     player.ads = THREE.MathUtils.damp(player.ads, live && adsHeld ? 1 : 0, 14, dt);
 
@@ -1995,20 +2080,50 @@ export function createEngine(canvas) {
         wx /= wm;
         wz /= wm;
       }
-      const sprinting = (keys.ShiftLeft || keys.ShiftRight) && iz > 0 && !player.crouched && player.ads < 0.4 && player.onGround && player.sliding <= 0;
-      let speed = 5.15 * (w?.def.weight || 1);
-      if (player.crouched) speed = 2.65;
-      if (sprinting) speed = 7.45 * (perk.sprint || 1);
-      if (player.ads > 0.45) speed *= 0.6;
+      const wantSprint = (keys.ShiftLeft || keys.ShiftRight) && iz > 0 && !player.crouched
+        && player.ads < 0.4 && player.onGround && player.sliding <= 0
+        && player.sprintStamina > 0.05;
+      // Sprint ramp: build up to full sprint speed; stamina drains while sprinting.
+      if (wantSprint) {
+        player.sprintRamp = Math.min(1, player.sprintRamp + dt * 2.4);
+        player.sprintStamina = Math.max(0, player.sprintStamina - dt * 0.28);
+      } else {
+        player.sprintRamp = Math.max(0, player.sprintRamp - dt * 3.2);
+        const regen = (keys.ShiftLeft || keys.ShiftRight) ? 0.08 : 0.35;
+        player.sprintStamina = Math.min(1, player.sprintStamina + dt * regen);
+      }
+      const sprinting = wantSprint && player.sprintRamp > 0.2 && player.sprintStamina > 0;
+      let walkSpeed = 5.05 * (w?.def.weight || 1);
+      if (player.crouched) walkSpeed = 2.55;
+      // Strafe / backpedal slower than forward for more human feel.
+      const forwardAmt = Math.max(0, iz);
+      const strafeAmt = Math.abs(ix);
+      const backAmt = Math.max(0, -iz);
+      const dirMul = THREE.MathUtils.clamp(
+        1 - strafeAmt * 0.12 - backAmt * 0.22 + forwardAmt * 0.02,
+        0.72,
+        1,
+      );
+      const sprintTop = 7.55 * (perk.sprint || 1);
+      let speed = THREE.MathUtils.lerp(walkSpeed, sprintTop, player.sprintRamp) * dirMul;
+      if (player.ads > 0.45) speed *= 0.58;
       if (w?.reloading) speed *= 0.88;
+      if (matchWeapon.isSwitching?.()) speed *= 0.82;
+      player.wishSpeed = speed;
       if (player.sliding > 0) {
         player.sliding -= dt;
         player.vel.x = player.slideDir.x * 9.2;
         player.vel.z = player.slideDir.z * 9.2;
       } else {
-        const rate = player.onGround ? 12 : 2.2;
-        player.vel.x += (wx * speed - player.vel.x) * Math.min(1, dt * rate);
-        player.vel.z += (wz * speed - player.vel.z) * Math.min(1, dt * rate);
+        // Asymmetric accel / decel — snappy start, softer stop.
+        const hasInput = wm > 0.05;
+        const accelRate = player.onGround ? (hasInput ? 9.5 : 14) : 2.0;
+        const decelRate = player.onGround ? 11.5 : 1.6;
+        const rate = hasInput ? accelRate : decelRate;
+        const tx = wx * speed;
+        const tz = wz * speed;
+        player.vel.x += (tx - player.vel.x) * Math.min(1, dt * rate);
+        player.vel.z += (tz - player.vel.z) * Math.min(1, dt * rate);
       }
       player.vel.y -= 23 * dt;
       const nx = player.pos.x + player.vel.x * dt;
@@ -2033,7 +2148,7 @@ export function createEngine(canvas) {
       if (player.onGround && sp > 1.2 && player.sliding <= 0) {
         player.stepT -= dt;
         if (player.stepT <= 0) {
-          player.stepT = sprinting ? 0.32 : 0.48;
+          player.stepT = sprinting ? 0.28 : 0.48;
           sfx('step');
         }
       }
@@ -2628,13 +2743,42 @@ export function createEngine(canvas) {
     }
     player.slot = 0;
     player.ads = 0;
+    matchWeapon.setLoadout(a.id, b.id).then(() => {
+      matchWeapon.attachTo(matchChar);
+      matchWeapon.setActiveSlot(0);
+    });
   }
 
   function switchSlot(next) {
     if (!player.weapons[next] || player.slot === next) return;
+    // Animate dual-weapon draw for primary ↔ secondary (slots 0/1).
+    if (next <= 1 && player.slot <= 1) {
+      player.slot = next;
+      const w = gun();
+      if (w) w.reloading = false;
+      matchWeapon.setActiveSlot(next);
+      return;
+    }
     player.slot = next;
     const w = gun();
     if (w) w.reloading = false;
+    if (w) syncHeldWeapon(w.def.id);
+  }
+
+  function jumpPlayer() {
+    if (player.onGround && phase === 'live' && !player.down && !driving) {
+      player.vel.y = 6.8;
+      player.onGround = false;
+    }
+  }
+
+  function toggleCrouch() {
+    const sp = Math.hypot(player.vel.x, player.vel.z);
+    if (sp > 5.5 && player.onGround && !player.crouched && phase === 'live') {
+      player.sliding = 0.52;
+      player.slideDir.set(player.vel.x, 0, player.vel.z).normalize();
+      player.crouched = true;
+    } else if (player.sliding <= 0) player.crouched = !player.crouched;
   }
 
   window.addEventListener('resize', () => {
@@ -2672,18 +2816,8 @@ export function createEngine(canvas) {
     if (e.code === 'Digit2') switchSlot(1);
     if (e.code === 'Digit3') switchSlot(2);
     if (e.code === 'KeyQ') switchSlot((player.slot + 1) % Math.max(1, player.weapons.length));
-    if (e.code === 'Space' && player.onGround && phase === 'live' && !player.down && !driving) {
-      player.vel.y = 6.8;
-      player.onGround = false;
-    }
-    if (e.code === 'KeyC' || e.code === 'ControlLeft') {
-      const sp = Math.hypot(player.vel.x, player.vel.z);
-      if (sp > 5.5 && player.onGround && !player.crouched && phase === 'live') {
-        player.sliding = 0.52;
-        player.slideDir.set(player.vel.x, 0, player.vel.z).normalize();
-        player.crouched = true;
-      } else if (player.sliding <= 0) player.crouched = !player.crouched;
-    }
+    if (e.code === 'Space') jumpPlayer();
+    if (e.code === 'KeyC' || e.code === 'ControlLeft') toggleCrouch();
   });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
   window.addEventListener('blur', () => {
@@ -2723,12 +2857,43 @@ export function createEngine(canvas) {
     player.pitch = Math.max(-1.52, Math.min(1.52, player.pitch));
   });
 
+  function lookBy(dx, dy) {
+    if (mode === 'menu' || paused || ended) return;
+    const adsScale = player.ads > 0.55 ? 0.55 : 1;
+    const scale = settings.sens * adsScale * (driving ? 1.15 : 1);
+    player.yaw -= dx * scale;
+    const invert = settings.invert ? -1 : 1;
+    player.pitch -= dy * scale * invert;
+    player.pitch = Math.max(-1.52, Math.min(1.52, player.pitch));
+  }
+
   mount('yard');
 
   return {
     setSettings(next) {
       settings = { ...settings, ...next };
     },
+    setTouchMove(x, y) {
+      keys.KeyA = x < -0.2;
+      keys.KeyD = x > 0.2;
+      keys.KeyW = y < -0.2;
+      keys.KeyS = y > 0.2;
+    },
+    setTouchAction(action, down) {
+      if (action === 'fire') {
+        firing = down;
+        if (down) semiLatch = false;
+      } else if (action === 'aim') adsHeld = down;
+      else if (action === 'sprint') keys.ShiftLeft = down;
+      else if (down && action === 'jump') jumpPlayer();
+      else if (down && action === 'crouch') toggleCrouch();
+      else if (down && action === 'reload') startReload();
+      else if (down && action === 'grenade') throwFrag();
+      else if (down && action === 'tactical') throwNade('tactical');
+      else if (down && action === 'interact') tryInteract();
+      else if (down && action === 'weapon') switchSlot((player.slot + 1) % Math.max(1, player.weapons.length));
+    },
+    touchLook(dx, dy) { lookBy(dx * 2.2, dy * 2.2); },
     setPaused(v) { paused = v; if (v) { firing = false; adsHeld = false; } },
     acceptCall,
     declineCall,
@@ -2760,15 +2925,28 @@ export function createEngine(canvas) {
       clearCars();
       grenades.forEach((g) => fx.remove(g.mesh));
       grenades = [];
-    matchChar.setVisible(false);
-    if (mapKind !== 'yard') mount('yard');
+      matchChar.setVisible(false);
+      matchWeapon.setVisible(false);
+      if (mapKind !== 'yard') mount('yard');
       for (const vm of Object.values(viewmodels)) vm.group.visible = false;
     },
-    /** Switch in-match player character / skin (Phase 3). */
-    setCharacter(id) { return matchChar.setCharacter(id); },
+    /** Switch in-match player character / skin (Phase 3+). */
+    setCharacter(id) {
+      const p = matchChar.setCharacter(id);
+      Promise.resolve(p).then(() => matchWeapon.attachTo(matchChar));
+      return p;
+    },
     listCharacters() { return matchChar.listCharacters(); },
     getCharacterId() { return matchChar.getCharacterId(); },
     getCharacterLoadState() { return matchChar.getLoadState(); },
+    /** Phase 4 — load state of the GLB traffic car (first spawned), if any. */
+    getVehicleLoadState() {
+      const v = cars.find((c) => c.meshApi);
+      return v?.meshApi?.getLoadState?.() || 'none';
+    },
+    /** Phase 5 — player-held weapon mesh load state. */
+    getWeaponLoadState() { return matchWeapon.getLoadState(); },
+    listWeaponModels() { return matchWeapon.listWeapons(); },
     startMatch(config) {
       mode = config.mode;
       mission = config.mission || null;
@@ -2776,6 +2954,9 @@ export function createEngine(canvas) {
       lethal = config.lethal || 'frag';
       tactical = config.tactical || 'smoke';
       if (config.vehicle) garageVehicle = { ...garageVehicle, ...config.vehicle };
+      if (config.characterId) {
+        matchChar.setCharacter(config.characterId);
+      }
       if (config.look) {
         rebuildPlayerLook(config.look, worldGunKind(config.primary?.id || 'carbine'));
       }
@@ -3101,6 +3282,7 @@ export function createEngine(canvas) {
         paused,
         hp: Math.max(0, player.hp),
         armor: Math.max(0, player.armor ?? 100),
+        sprintStamina: player.sprintStamina,
         down: player.down,
         respawnIn: Math.max(0, player.respawnIn),
         death: player.death,

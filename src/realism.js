@@ -225,6 +225,8 @@ export function part(geometry, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz
 export function createWorldGun(kind = 'rifle') {
   const R = realism();
   const g = new THREE.Group();
+  g.name = 'worldGun';
+  g.userData.isWorldGun = true;
   const add = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) => {
     const m = part(geo, mat, x, y, z);
     m.scale.set(sx, sy, sz);
@@ -364,6 +366,7 @@ export function buildDetailedViewmodel(kind) {
   const flashSprite = new THREE.Sprite(flashMat);
   flashSprite.visible = false;
   flashSprite.scale.setScalar(0.28);
+  flashSprite.raycast = () => {};
   muzzle.add(flashSprite);
 
   g.traverse((o) => {

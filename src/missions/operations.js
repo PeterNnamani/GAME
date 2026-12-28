@@ -146,8 +146,37 @@ export const OPERATIONS = [
     completion: 'Gather enough evidence to unlock the next mission.',
     district: 'old-quarter',
     difficulty: 'Standard',
-    status: 'scaffold',
+    /** Foundations for Cartel Safehouse — playable job shape on Old Quarter court. */
+    status: 'playable',
+    caller: 'HANDLER KOVA',
+    portrait: null,
+    line: 'That court apartment in the Old Quarter — treat it like a safehouse until we know better.',
+    dialogue:
+      'Neighbours flagged late traffic at the alley court. Sweep the apartment, tag evidence, and mark the door for the task force. Do not assume it is empty.',
+    briefing:
+      'Enter the marked Old Quarter court apartment. Search for staging evidence, confirm occupation, then hold the door rally for extraction handoff. This is the Cartel Safehouse readiness slice — not a full raid yet.',
+    location: 'Old Quarter · Court Apartment',
+    objectives: [
+      { id: 'enter', type: 'visit', text: 'Enter the court apartment', required: true },
+      { id: 'search', type: 'search', text: 'Search for safehouse staging evidence', required: true },
+      { id: 'mark', type: 'secure', text: 'Mark the door rally for the task force', required: true },
+    ],
+    optional: [{ id: 'quiet', type: 'flavor', text: 'Complete without drawing a crowd' }],
     rewards: { xp: 320, cash: 1700, cp: 28 },
+    x: -22,
+    z: 14,
+    radius: 14,
+    kind: 'search',
+    look: 'gang',
+    mandatory: false,
+    deferrable: true,
+    cluePoints: [
+      { id: 'crate', x: -20.5, z: 12.5, label: 'Staging crate' },
+      { id: 'board', x: -22.5, z: 14.5, label: 'Marked board' },
+      { id: 'door', x: -22, z: 19, label: 'Door rally chalk' },
+    ],
+    squad: [],
+    districtDelta: { security: 1, influence: 'taskforce' },
   },
   {
     id: 'lab-discovery',

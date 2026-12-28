@@ -2,6 +2,8 @@ import './style.css';
 import { createEngine } from './engine.js';
 import { createAudio } from './audio.js';
 import { createLobbyShowcase } from './lobbyShowcase.js';
+import { createLobbyVehicleShowcase } from './lobbyVehicleShowcase.js';
+import { createLobbyWeaponShowcase } from './lobbyWeaponShowcase.js';
 import { loadSave, writeSave, defaultSave } from './save.js';
 import {
   WEAPONS, PERKS, LETHALS, OUTFITS, VEHICLES, VEHICLE_CATEGORIES,
@@ -10,6 +12,14 @@ import {
   MISSIONS, INTEL, MODE_LESSONS,
   rankFor, xpToAdvance, grantXp, coachReport, missionUnlocked, intelUnlocked,
 } from './catalog.js';
+import { CHARACTER_MODELS, getDefaultCharacterModel } from './assets/catalogue.js';
+import {
+  applyThumb,
+  getCharacterThumb,
+  getVehicleThumb,
+  getWeaponThumb,
+  preloadLobbyThumbs,
+} from './assets/thumbnails.js';
 import {
   MODE_TITLES, MODE_BLURBS, pickQuickMode, applyRankedMmr, RANKED, RANKED_MODES,
   PLAY_MODES, PLAY_MAPS, POPULAR_MODES, resolvePlayMode, getMap,
@@ -29,11 +39,18 @@ theme.volume = 0.5;
 let themeOn = false;
 let themeWanted = false;
 const engine = createEngine(canvas);
+const isTouchDevice = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
+document.body.classList.toggle('touch-device', isTouchDevice);
 let save = loadSave();
 engine.setSettings(save.settings);
 audio.setVolume(save.settings.volume);
 
 const lobbyHuman = createLobbyShowcase(document.getElementById('lobby-human'));
+const lobbyVehicle = createLobbyVehicleShowcase(document.getElementById('lobby-vehicle'));
+const lobbyWeapon = createLobbyWeaponShowcase(document.getElementById('lobby-weapon'));
+// Warm default operator GLB during splash so lobby / Character open with an instant swap.
+lobbyHuman.preloadDefault?.();
+preloadLobbyThumbs();
 
 const hud = document.getElementById('hud');
 const overlay = document.getElementById('overlay');
@@ -230,6 +247,7 @@ function openLobbyPanel(panel) {
     btn.classList.toggle('on', btn.dataset.panel === lobbyPanel);
   });
   const hub = $('screen-menu');
+  hub?.classList.toggle('home-mode', lobbyPanel === 'home');
   hub?.classList.toggle('garage-mode', lobbyPanel === 'vehicles');
   hub?.classList.toggle('loadout-mode', lobbyPanel === 'loadout');
   hub?.classList.toggle('character-mode', lobbyPanel === 'character');
@@ -242,13 +260,19 @@ function openLobbyPanel(panel) {
   if (lobbyPanel === 'loadout') {
     syncArmoryFocusToEquipped();
     renderLoadout();
+  } else {
+    lobbyWeapon.stop();
   }
   if (lobbyPanel === 'vehicles') renderGarage();
+  else lobbyVehicle.stop();
   if (lobbyPanel === 'character') {
     appearanceDraft = { ...DEFAULT_APPEARANCE, ...(save.appearance || {}) };
     outfitFocus = save.outfit || 'operator';
     renderCharacter();
     lobbyHuman.setAutoSpin?.(true);
+    // Character page reuses the same showcase — keep it running and visible.
+    lobbyHuman.start();
+    lobbyHuman.resize?.();
   }
   if (lobbyPanel === 'missions') renderCampaign();
   if (lobbyPanel === 'operations') renderOperations();
@@ -267,11 +291,22 @@ function openLobbyPanel(panel) {
 function applyOperatorLook(previewOutfit) {
   const vehicle = VEHICLES[save.vehicle] || VEHICLES.phantom;
   const primary = weaponById(save.loadout.primary, 'carbine');
+  const secondary = weaponById(save.loadout.secondary, 'pistol');
   const outfit = previewOutfit || OUTFITS[save.outfit] || OUTFITS.operator;
   const colors = previewOutfit
     ? { ...previewOutfit.colors, _id: previewOutfit.id }
     : { ...resolvePlayerLook(), _id: save.outfit || outfit.id };
-  lobbyHuman.setLook(colors, primary?.melee ? 'pistol' : (primary?.id || 'carbine'));
+  const primaryId = primary?.melee ? 'pistol' : (primary?.id || 'carbine');
+  const secondaryId = secondary?.melee && secondary.id === 'knife'
+    ? 'knife'
+    : (secondary?.id || 'pistol');
+  const charId = CHARACTER_MODELS[save.characterId]
+    ? save.characterId
+    : (getDefaultCharacterModel()?.id || 'quaternius-viper');
+  if (lobbyHuman.getCharacterId?.() !== charId) {
+    lobbyHuman.setCharacter(charId);
+  }
+  lobbyHuman.setLook(colors, primaryId, secondaryId);
   lobbyHuman.start();
   const tag = $('outfit-tag');
   if (tag) tag.textContent = outfit.name || OUTFITS[save.outfit]?.name || 'OPERATOR';
@@ -420,11 +455,14 @@ function renderLoadout() {
       + (locked ? ' locked' : '');
     const kind = item.melee ? 'melee' : item.className === 'Sidearm' ? 'sidearm' : item.className === 'Launcher' ? 'launcher' : '';
     btn.innerHTML = `
-      <span class="gun ${kind}" aria-hidden="true"></span>
+      <span class="gun ${kind}" aria-hidden="true"><img class="item-thumb" alt="" decoding="async" /></span>
       <span class="meta">
         <strong>${item.name}</strong>
         <em>${equipped ? 'EQUIPPED' : (item.className || item.kind || 'GEAR').toUpperCase()}</em>
       </span>`;
+    const gunImg = btn.querySelector('.item-thumb');
+    if (WEAPONS[item.id]) applyThumb(gunImg, getWeaponThumb(item.id, { width: 220, height: 120 }));
+    else if (gunImg) gunImg.remove();
     btn.addEventListener('click', () => {
       armoryFocus = item.id;
       if (!locked) equipLoadoutFocus(item);
@@ -452,11 +490,23 @@ function renderLoadout() {
   if (lvl) lvl.textContent = `LEVEL ${focus.levelReq || focus.unlock || 1}`;
 
   const sil = $('weapon-sil');
+  const preview = $('weapon-preview');
   if (sil) {
     sil.className = 'loadout-hero-gun';
     if (focus.melee) sil.classList.add('melee');
     else if (focus.className === 'Sidearm') sil.classList.add('sidearm');
     else if (focus.className === 'Launcher') sil.classList.add('launcher');
+    // Prefer live GLB preview for catalogue firearms; keep CSS sil for gear/melee.
+    if (isWeapon) {
+      sil.classList.add('has-3d');
+      preview?.classList.add('has-3d');
+      lobbyWeapon.setWeapon(focus.id);
+      lobbyWeapon.start();
+    } else {
+      sil.classList.remove('has-3d');
+      preview?.classList.remove('has-3d');
+      lobbyWeapon.stop();
+    }
   }
 
   const bars = $('weapon-stats');
@@ -620,11 +670,12 @@ function renderGarage() {
     btn.style.setProperty('--card-accent', v.accent);
     btn.innerHTML = `
       <span class="tag">${isLocked ? 'LOCKED' : owned ? 'OWNED' : ''}</span>
-      <span class="thumb" aria-hidden="true"></span>
+      <span class="thumb" aria-hidden="true"><img class="item-thumb" alt="" decoding="async" /></span>
       <span class="meta">
         <strong>${v.name}</strong>
         <span class="grade">${v.grade || 'B'} CLASS</span>
       </span>`;
+    applyThumb(btn.querySelector('.item-thumb'), getVehicleThumb(v, { width: 240, height: 130 }));
     btn.addEventListener('click', () => {
       vehicleFocus = v.id;
       if (!isLocked) {
@@ -648,7 +699,14 @@ function renderGarage() {
     preview.style.setProperty('--car-accent', v.accent);
     preview.dataset.class = v.className;
     preview.dataset.kind = v.category === 'motorcycle' || v.category === 'helicopter' ? v.category : 'car';
+    preview.classList.add('has-3d');
   }
+  lobbyVehicle.setVehicle({
+    id: v.id,
+    color: v.color,
+    preferGltf: v.category !== 'helicopter' && v.category !== 'motorcycle',
+  });
+  lobbyVehicle.start();
   const page = document.querySelector('.garage-page');
   if (page) {
     page.style.setProperty('--car', v.color);
@@ -772,6 +830,16 @@ function renderCharacter() {
   if (thumb) {
     thumb.style.setProperty('--car', vehicle.color);
     thumb.style.setProperty('--car-accent', vehicle.accent);
+    thumb.classList.add('has-photo');
+    let vImg = thumb.querySelector('img.item-thumb');
+    if (!vImg) {
+      vImg = document.createElement('img');
+      vImg.className = 'item-thumb';
+      vImg.alt = '';
+      vImg.decoding = 'async';
+      thumb.appendChild(vImg);
+    }
+    applyThumb(vImg, getVehicleThumb(vehicle, { width: 220, height: 120 }));
   }
 
   document.querySelectorAll('#char-right-tabs [data-char-tab]').forEach((btn) => {
@@ -783,6 +851,34 @@ function renderCharacter() {
   body.innerHTML = '';
 
   if (characterTab === 'appearance' || characterTab === 'gear') {
+    if (characterTab === 'appearance') {
+      const modelRow = document.createElement('div');
+      modelRow.className = 'char-row';
+      modelRow.innerHTML = `<h4>OPERATOR MODEL</h4><div class="char-thumbs" style="flex-wrap:wrap;gap:8px"></div>`;
+      const modelThumbs = modelRow.querySelector('.char-thumbs');
+      Object.values(CHARACTER_MODELS).forEach((c) => {
+        if (c.id === 'cesium-man') return; // legacy sample — keep in catalogue, hide from default UI
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'char-thumb has-photo' + (save.characterId === c.id ? ' on' : '');
+        b.title = c.label;
+        b.style.minWidth = '72px';
+        b.innerHTML = `
+          <img class="item-thumb" alt="" decoding="async" />
+          <span class="char-thumb-label">${c.label}</span>`;
+        applyThumb(b.querySelector('.item-thumb'), getCharacterThumb(c.id, { width: 120, height: 150 }));
+        b.addEventListener('click', () => {
+          save.characterId = c.id;
+          writeSave(save);
+          lobbyHuman.setCharacter(c.id);
+          applyOperatorLook();
+          renderCharacter();
+          audio.ui();
+        });
+        modelThumbs.appendChild(b);
+      });
+      body.appendChild(modelRow);
+    }
     const keys = characterTab === 'gear'
       ? [['accessory', 'ACCESSORIES'], ['footwear', 'FOOTWEAR']]
       : [
@@ -1006,11 +1102,16 @@ function enterLobbyNow(callsign) {
   if (!save.cash) save.cash = 48320;
   if (!Number.isFinite(save.mmr)) save.mmr = RANKED.baseMmr;
   if (!save.outfit) save.outfit = 'operator';
+  if (!save.characterId || !CHARACTER_MODELS[save.characterId]) {
+    save.characterId = getDefaultCharacterModel()?.id || 'quaternius-viper';
+  }
   if (!save.vehicle) save.vehicle = 'phantom';
   if (!save.appearance) save.appearance = { ...DEFAULT_APPEARANCE };
   ensureLoadoutDefaults();
   normalizeLoadout();
   writeSave(save);
+  // Start render + placeholder before panel paint so the canvas is never blank.
+  lobbyHuman.start();
   openLobbyPanel('home');
   renderMeta();
   audio.unlock();
@@ -1338,6 +1439,11 @@ function updatePlaySearchTimer() {
 
 function renderPlay() {
   const modeDef = PLAY_MODES.find((m) => m.id === selectedMode) || PLAY_MODES[0];
+  // Only playable maps are selectable for match start.
+  if (getMap(selectedMap)?.status !== 'playable') {
+    const fallback = PLAY_MAPS.find((m) => m.status === 'playable');
+    if (fallback) selectedMap = fallback.id;
+  }
   const mapDef = getMap(selectedMap);
 
   const list = $('play-mode-list');
@@ -1423,18 +1529,25 @@ function renderPlay() {
   if (maps) {
     maps.innerHTML = '';
     PLAY_MAPS.forEach((m) => {
-      const locked = m.status === 'planned';
+      // Only fully playable maps are selectable (scaffold/planned = coming soon).
+      const locked = m.status !== 'playable';
+      const statusTag = m.status === 'playable'
+        ? ''
+        : m.status === 'scaffold'
+          ? '<span class="tag soft">COMING SOON</span>'
+          : '<span class="tag soft">PLANNED</span>';
+      const preview = m.preview || `maps/${m.id}.svg`;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'play-map-card' + (selectedMap === m.id ? ' on' : '') + (locked ? ' locked' : '');
       btn.dataset.map = m.id;
+      btn.setAttribute('aria-disabled', locked ? 'true' : 'false');
       btn.innerHTML = `
-        ${selectedMap === m.id ? '<span class="tag">SELECTED</span>' : ''}
-        ${m.status === 'scaffold' ? '<span class="tag soft">SCAFFOLD</span>' : ''}
-        ${locked ? '<span class="tag soft">PLANNED</span>' : ''}
+        ${selectedMap === m.id && !locked ? '<span class="tag">SELECTED</span>' : ''}
+        ${statusTag}
         <div class="art" data-tone="${m.tone}" data-map="${m.id}" aria-hidden="true">
+          <img class="map-preview" src="${preview}" alt="" loading="lazy" width="640" height="360" />
           <span class="scene"></span>
-          <span class="skyline skyline-${m.id}"></span>
         </div>
         <div class="meta"><strong>${m.name}</strong><em>${m.districtName || m.label || m.tone.toUpperCase()}</em></div>
         <i class="radio" aria-hidden="true"></i>`;
@@ -1442,7 +1555,7 @@ function renderPlay() {
         if (locked) {
           const toast = document.createElement('div');
           toast.className = 'lobby-toast';
-          toast.textContent = `${m.name} is in the catalogue — environment not built yet.`;
+          toast.textContent = `${m.name} — ${(m.status || 'planned').toUpperCase()} · not playable yet.`;
           document.body.appendChild(toast);
           window.setTimeout(() => toast.remove(), 1800);
           audio.ui();
@@ -1463,8 +1576,11 @@ function renderPlay() {
     if ($('play-map-detail-name')) $('play-map-detail-name').textContent = mapDef.name;
     if ($('play-map-detail-env')) $('play-map-detail-env').textContent = mapDef.environment || '';
     if ($('play-map-detail-art')) {
-      $('play-map-detail-art').dataset.tone = mapDef.tone;
-      $('play-map-detail-art').dataset.map = mapDef.id;
+      const art = $('play-map-detail-art');
+      art.dataset.tone = mapDef.tone;
+      art.dataset.map = mapDef.id;
+      const src = mapDef.preview || `maps/${mapDef.id}.svg`;
+      art.innerHTML = `<img class="map-preview" src="${src}" alt="${mapDef.name} preview (placeholder)" width="640" height="360" />`;
     }
     if ($('play-map-detail-meta')) {
       $('play-map-detail-meta').innerHTML = [
@@ -1504,7 +1620,8 @@ function renderPlay() {
   if (mini) {
     mini.dataset.tone = mapDef.tone;
     mini.dataset.map = mapDef.id;
-    mini.innerHTML = `<span class="skyline skyline-${mapDef.id}" aria-hidden="true"></span>`;
+    const src = mapDef.preview || `maps/${mapDef.id}.svg`;
+    mini.innerHTML = `<img class="map-preview" src="${src}" alt="" width="160" height="90" />`;
   }
 
   setPlaySearching(playSearching);
@@ -1647,16 +1764,21 @@ function deployNow() {
     minutes: pendingMode === 'streets' ? 30 : Math.max(3, pendingMinutes),
     vehicle,
     look: resolvePlayerLook(),
+    characterId: CHARACTER_MODELS[save.characterId]
+      ? save.characterId
+      : (getDefaultCharacterModel()?.id || 'quaternius-viper'),
   });
   audio.drone(false);
   pauseTheme();
   showMatch();
   hadLock = false;
-  lockHint.classList.remove('hidden');
-  try {
-    const lock = canvas.requestPointerLock?.();
-    if (lock && typeof lock.then === 'function') lock.catch(() => {});
-  } catch (_) { /* gesture / focus required */ }
+  lockHint.classList.toggle('hidden', isTouchDevice);
+  if (!isTouchDevice) {
+    try {
+      const lock = canvas.requestPointerLock?.();
+      if (lock && typeof lock.then === 'function') lock.catch(() => {});
+    } catch (_) { /* gesture / focus required */ }
+  }
 }
 
 async function deploy() {
@@ -2027,7 +2149,8 @@ function updateHud(state) {
   const cal = $('ammo-cal');
   if (cal) cal.textContent = state.caliber || '5.56 mm';
   $('ammo').classList.toggle('low', typeof state.mag === 'number' && state.mag <= 5);
-  $('reload-bar').firstElementChild.style.width = `${Math.round((state.reload || 0) * 100)}%`;
+  const reloadFill = $('reload-bar')?.firstElementChild;
+  if (reloadFill) reloadFill.style.width = `${Math.round((state.reload || 0) * 100)}%`;
   $('frag-count').textContent = String(Math.max(0, state.frags || 0));
   const stims = $('stim-count');
   if (stims) stims.textContent = String(state.stims ?? 2);
@@ -2035,12 +2158,18 @@ function updateHud(state) {
   document.querySelectorAll('#streaks i').forEach((pip) => {
     pip.classList.toggle('on', Number(pip.dataset.n) <= state.streak);
   });
-  $('crosshair').style.setProperty('--gap', `${Math.max(2, state.gap)}px`);
-  $('crosshair').classList.toggle('hot', state.hot);
-  $('crosshair').classList.toggle('third', !!state.thirdPerson);
+  const crosshair = $('crosshair');
+  if (crosshair) {
+    crosshair.style.setProperty('--gap', `${Math.max(2, state.gap)}px`);
+    crosshair.classList.toggle('hot', state.hot);
+    crosshair.classList.toggle('third', !!state.thirdPerson);
+  }
   const tag = $('target-tag');
-  tag.textContent = state.targetTag || '';
-  tag.className = state.targetTag.includes('FRIENDLY') ? 'ally' : state.targetTag ? 'enemy' : '';
+  const targetTag = state.targetTag || '';
+  if (tag) {
+    tag.textContent = targetTag;
+    tag.className = targetTag.includes('FRIENDLY') ? 'ally' : targetTag ? 'enemy' : '';
+  }
   $('hurt').style.opacity = String(Math.max(state.hurt || 0, state.hp < 40 ? (40 - state.hp) / 90 : 0));
   const dir = $('dirhit');
   dir.style.opacity = state.hurt > 0 ? '1' : '0';
@@ -2242,8 +2371,16 @@ document.body.addEventListener('click', (e) => {
   else if (act === 'mission-accept') engine.acceptMission();
   else if (act === 'mission-defer') engine.deferMission();
   else if (act === 'mission-continue') engine.dismissMissionResults();
-  else if (act === 'deploy-go') deploy();
+  else if (act === 'deploy-go') {
+    requestMobileFullscreen();
+    deploy();
+  }
   else if (act === 'pause-resume') {
+    if (isTouchDevice) {
+      engine.setPaused(false);
+      pauseEl.classList.add('hidden');
+      return;
+    }
     try {
       const lock = canvas.requestPointerLock?.();
       if (lock && typeof lock.then === 'function') lock.catch(() => {});
@@ -2272,6 +2409,110 @@ document.body.addEventListener('click', (e) => {
   }
 });
 
+function requestMobileFullscreen() {
+  if (!isTouchDevice) return;
+  const lockLandscape = () => {
+    try {
+      const lock = screen.orientation?.lock?.('landscape');
+      if (lock && typeof lock.catch === 'function') lock.catch(() => {});
+    } catch (_) { /* orientation lock is unavailable in some mobile browsers */ }
+  };
+  if (document.fullscreenElement) {
+    lockLandscape();
+    return;
+  }
+  try {
+    const request = document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    if (request && typeof request.then === 'function') request.then(lockLandscape).catch(() => {});
+  } catch (_) { /* fullscreen requires browser support and a user gesture */ }
+}
+
+const touchStick = document.getElementById('touch-stick');
+let stickPointer = null;
+function updateTouchStick(event) {
+  const bounds = touchStick.getBoundingClientRect();
+  const radius = bounds.width * 0.34;
+  const dx = event.clientX - (bounds.left + bounds.width / 2);
+  const dy = event.clientY - (bounds.top + bounds.height / 2);
+  const length = Math.hypot(dx, dy);
+  const scale = length > radius ? radius / length : 1;
+  const x = dx * scale / radius;
+  const y = dy * scale / radius;
+  touchStick.style.setProperty('--stick-x', `${x * 28}px`);
+  touchStick.style.setProperty('--stick-y', `${y * 28}px`);
+  engine.setTouchMove(x, y);
+}
+touchStick.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  stickPointer = event.pointerId;
+  touchStick.setPointerCapture(event.pointerId);
+  updateTouchStick(event);
+});
+touchStick.addEventListener('pointermove', (event) => {
+  if (event.pointerId === stickPointer) updateTouchStick(event);
+});
+function releaseTouchStick(event) {
+  if (event.pointerId !== stickPointer) return;
+  stickPointer = null;
+  touchStick.style.setProperty('--stick-x', '0px');
+  touchStick.style.setProperty('--stick-y', '0px');
+  engine.setTouchMove(0, 0);
+}
+touchStick.addEventListener('pointerup', releaseTouchStick);
+touchStick.addEventListener('pointercancel', releaseTouchStick);
+
+document.querySelectorAll('[data-touch]').forEach((button) => {
+  button.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    button.setPointerCapture(event.pointerId);
+    const action = button.dataset.touch;
+    if (action === 'pause') {
+      engine.setPaused(true);
+      pauseEl.classList.remove('hidden');
+      engine.setTouchMove(0, 0);
+      ['fire', 'aim', 'sprint'].forEach((name) => engine.setTouchAction(name, false));
+    } else engine.setTouchAction(action, true);
+    button.classList.add('pressed');
+  });
+  const release = (event) => {
+    event.preventDefault();
+    const action = button.dataset.touch;
+    if (action !== 'pause') engine.setTouchAction(action, false);
+    button.classList.remove('pressed');
+  };
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+});
+
+const touchLook = document.getElementById('touch-look');
+let lookPointer = null;
+let previousLookPoint = null;
+touchLook.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  lookPointer = event.pointerId;
+  previousLookPoint = { x: event.clientX, y: event.clientY };
+  touchLook.setPointerCapture(event.pointerId);
+});
+touchLook.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== lookPointer || !previousLookPoint) return;
+  event.preventDefault();
+  engine.touchLook(event.clientX - previousLookPoint.x, event.clientY - previousLookPoint.y);
+  previousLookPoint = { x: event.clientX, y: event.clientY };
+});
+function releaseTouchLook(event) {
+  if (event.pointerId !== lookPointer) return;
+  lookPointer = null;
+  previousLookPoint = null;
+}
+touchLook.addEventListener('pointerup', releaseTouchLook);
+touchLook.addEventListener('pointercancel', releaseTouchLook);
+
+window.addEventListener('blur', () => {
+  engine.setTouchMove(0, 0);
+  ['fire', 'aim', 'sprint'].forEach((action) => engine.setTouchAction(action, false));
+});
+
 ['opt-sens', 'opt-fov', 'opt-vol', 'opt-invert'].forEach((id) => {
   $(id).addEventListener('input', () => {
     save.settings.sens = Number($('opt-sens').value);
@@ -2289,7 +2530,7 @@ document.body.addEventListener('click', (e) => {
 });
 
 canvas.addEventListener('click', () => {
-  if (engine.inMatch() && !engine.isEnded() && !engine.isPaused()) {
+  if (!isTouchDevice && engine.inMatch() && !engine.isEnded() && !engine.isPaused()) {
     try {
       const lock = canvas.requestPointerLock?.();
       if (lock && typeof lock.then === 'function') lock.catch(() => {});
@@ -2434,10 +2675,15 @@ function frame(now) {
   const raw = (now - last) / 1000;
   const dt = Number.isFinite(raw) ? Math.min(0.05, Math.max(0, raw)) : 0;
   last = now;
-  engine.update(dt);
-  engine.consumeEvents().forEach(handleEvent);
-  audio.updateRing(dt);
-  if (engine.inMatch()) updateHud(engine.getHud());
+  // Keep the sim loop alive even if one frame throws (e.g. Sprite raycast edge cases).
+  try {
+    engine.update(dt);
+    engine.consumeEvents().forEach(handleEvent);
+    audio.updateRing(dt);
+    if (engine.inMatch()) updateHud(engine.getHud());
+  } catch (err) {
+    console.error('[frame] update failed — continuing loop', err);
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
