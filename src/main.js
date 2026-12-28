@@ -2100,8 +2100,8 @@ function updateHud(state) {
   const msg = $('msg-toast');
   if (state.phone) {
     phone.classList.remove('hidden');
-    tip?.classList.remove('hidden');
-    msg?.classList.remove('hidden');
+    tip?.classList.add('hidden');
+    msg?.classList.add('hidden');
     $('phone-caller').textContent = state.phone.caller;
     $('phone-line').textContent = state.phone.dialogue || state.phone.line || '';
     const timer = $('phone-timer');

@@ -879,20 +879,29 @@
         <div class="msg-head"><i></i>NEW MESSAGE</div>
         <p id="msg-preview">From: Contact. We got something for you…</p>
       </div>
-      <div id="phone" class="hidden">
-        <div class="phone-head">INCOMING CALL</div>
-        <div class="phone-top">
-          <div id="phone-portrait" class="phone-portrait" aria-hidden="true"></div>
-          <div>
-            <h3 id="phone-caller">ALEX</h3>
-            <p id="phone-timer" class="phone-timer">Secure Line</p>
+      <div id="phone" class="hidden" role="dialog" aria-modal="true" aria-labelledby="phone-caller">
+        <section class="phone-card">
+          <div class="phone-notch" aria-hidden="true"><i></i></div>
+          <div class="phone-head"><span class="phone-status"></span>INCOMING CALL</div>
+          <div class="phone-top">
+            <div id="phone-portrait" class="phone-portrait" aria-hidden="true"></div>
+            <div>
+              <h3 id="phone-caller">ALEX</h3>
+              <p id="phone-timer" class="phone-timer">Secure Line</p>
+            </div>
           </div>
-        </div>
-        <p id="phone-line"></p>
-        <div class="phone-actions">
-          <button type="button" class="phone-accept" data-act="phone-yes">ACCEPT</button>
-          <button type="button" class="phone-decline" data-act="phone-no">DECLINE</button>
-        </div>
+          <p id="phone-line"></p>
+          <div class="phone-actions">
+            <button type="button" class="phone-accept" data-act="phone-yes" aria-label="Accept call">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.8 9.5 3l2 4.6-2 1.7a15 15 0 0 0 5.2 5.2l1.7-2 4.6 2-.8 2.9a2 2 0 0 1-2.2 1.5A16.5 16.5 0 0 1 5.1 6a2 2 0 0 1 1.5-2.2Z"/></svg>
+              <span>Accept</span>
+            </button>
+            <button type="button" class="phone-decline" data-act="phone-no" aria-label="Decline call">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 14.7a16 16 0 0 1 15.6 0l-1.6 3.5a2 2 0 0 1-2.4 1l-2.1-.7-.2-3.1a12 12 0 0 0-5.2 0l-.2 3.1-2.1.7a2 2 0 0 1-2.4-1l-1.4-3.5Z"/></svg>
+              <span>Decline</span>
+            </button>
+          </div>
+        </section>
       </div>
       <div id="phone-tip" class="hidden">Press <b>T</b> to open Phone</div>
     </aside>
@@ -939,20 +948,21 @@
     <div id="touch-controls" role="group" aria-label="Touch game controls">
       <div id="touch-look" aria-label="Drag to look"></div>
       <div id="touch-stick" aria-label="Movement joystick">
-        <div class="touch-stick-ring"><i></i></div>
-        <small>MOVE</small>
+        <div class="touch-stick-ring"><i>
+          <svg class="touch-icon movement-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-2 2m2-2 2 2M21 12l-2-2m2 2-2 2M12 21l-2-2m2 2 2-2M3 12l2-2m-2 2 2 2"/></svg>
+        </i></div>
       </div>
-      <button type="button" class="touch-button touch-sprint" data-touch="sprint" aria-label="Hold to sprint">SPRINT</button>
-      <button type="button" class="touch-button touch-fire" data-touch="fire" aria-label="Hold to shoot">FIRE</button>
-      <button type="button" class="touch-button touch-aim" data-touch="aim" aria-label="Hold to aim">AIM</button>
-      <button type="button" class="touch-button touch-jump" data-touch="jump" aria-label="Jump">JUMP</button>
-      <button type="button" class="touch-button touch-crouch" data-touch="crouch" aria-label="Crouch">CROUCH</button>
-      <button type="button" class="touch-button touch-reload" data-touch="reload" aria-label="Reload">RELOAD</button>
-      <button type="button" class="touch-button touch-grenade" data-touch="grenade" aria-label="Throw grenade">GRENADE</button>
-      <button type="button" class="touch-button touch-tactical" data-touch="tactical" aria-label="Use tactical equipment">TACTICAL</button>
-      <button type="button" class="touch-button touch-interact" data-touch="interact" aria-label="Interact">USE</button>
-      <button type="button" class="touch-button touch-weapon" data-touch="weapon" aria-label="Switch weapon">WEAPON</button>
-      <button type="button" class="touch-button touch-pause" data-touch="pause" aria-label="Pause game">Ⅱ</button>
+      <button type="button" class="touch-button touch-sprint" data-touch="sprint" aria-label="Hold to sprint"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4.5" r="2"/><path d="m12 9 3-2 3 2 2 4m-9-3-3 4 4 2-2 5m5-9-2 4 4 2 2 3M5 10l3 2"/></svg></button>
+      <button type="button" class="touch-button touch-fire" data-touch="fire" aria-label="Hold to shoot"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 17 9-9 4 4-9 9H7v-4Z"/><path d="m14 10 3 3M5 19l-2 2"/></svg></button>
+      <button type="button" class="touch-button touch-aim" data-touch="aim" aria-label="Hold to aim"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
+      <button type="button" class="touch-button touch-jump" data-touch="jump" aria-label="Jump"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="m11 9 3-1 3 3-2 3m-4-4-3 3-4 1m8-1-3 4-1 5m4-6 4 2 3 4M8 7l3 2"/></svg></button>
+      <button type="button" class="touch-button touch-crouch" data-touch="crouch" aria-label="Crouch"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="14" cy="5" r="2"/><path d="m12 9 3 1 2 4-4 2-4-2-3 2m9-2 3 4m-9-4-2 6m2-9-4 1"/></svg></button>
+      <button type="button" class="touch-button touch-reload" data-touch="reload" aria-label="Reload"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3"/></svg></button>
+      <button type="button" class="touch-button touch-grenade" data-touch="grenade" aria-label="Throw grenade"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7h6l2 3v8a4 4 0 0 1-4 4h-2a4 4 0 0 1-4-4v-8l2-3Zm1-3h4v3h-4Zm4 0 3-2"/></svg></button>
+      <button type="button" class="touch-button touch-tactical" data-touch="tactical" aria-label="Use tactical equipment"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 4v5c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V6l8-4Z"/><path d="M8 12h8m-4-4v8"/></svg></button>
+      <button type="button" class="touch-button touch-interact" data-touch="interact" aria-label="Interact"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12V6h9v12H4v-3m5-3h11m-4-4 4 4-4 4"/></svg></button>
+      <button type="button" class="touch-button touch-weapon" data-touch="weapon" aria-label="Switch weapon"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10h8l2-2h6l4 2v3h-5l-2 2h-4l-2-2H5v5H2v-8Zm14 5v4h3v-4M7 10V7h5"/></svg></button>
+      <button type="button" class="touch-button touch-pause" data-touch="pause" aria-label="Pause game"><svg class="touch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM15 5h3v14h-3z"/></svg></button>
     </div>
     <div id="rotate-prompt"><strong>ROTATE YOUR DEVICE</strong><span>Landscape is required for play</span></div>
 
