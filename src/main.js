@@ -55,7 +55,6 @@ preloadLobbyThumbs();
 const hud = document.getElementById('hud');
 const overlay = document.getElementById('overlay');
 const pauseEl = document.getElementById('pause');
-const lockHint = document.getElementById('lock-hint');
 const hitmarker = document.getElementById('hitmarker');
 const killfeed = document.getElementById('killfeed');
 const mini = document.getElementById('minimap');
@@ -1772,7 +1771,6 @@ function deployNow() {
   pauseTheme();
   showMatch();
   hadLock = false;
-  lockHint.classList.toggle('hidden', isTouchDevice);
   if (!isTouchDevice) {
     try {
       const lock = canvas.requestPointerLock?.();
@@ -2199,9 +2197,6 @@ function updateHud(state) {
       `<div class="${row.you ? 'you' : row.team}"><span>${row.name}</span><b>${row.elims}</b><b>${row.deaths}</b></div>`).join('');
   }
   drawMinimap(state);
-  const locked = document.pointerLockElement === canvas;
-  lockHint.classList.toggle('hidden', locked || state.ended || state.paused || pauseEl.classList.contains('hidden') === false && engine.isPaused());
-  if (locked) lockHint.classList.add('hidden');
 }
 
 async function quitToMenu() {
@@ -2545,7 +2540,6 @@ document.addEventListener('pointerlockchange', () => {
     ignoreUnlock = false;
     engine.setPaused(false);
     pauseEl.classList.add('hidden');
-    lockHint.classList.add('hidden');
     return;
   }
   if (ignoreUnlock) {

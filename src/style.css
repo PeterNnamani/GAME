@@ -3166,7 +3166,7 @@ input[type="range"] { width: 100%; accent-color: var(--gold); }
 #mission-brief .hint, #mission-results .hint { margin: 10px 0 0; color: var(--dim); letter-spacing: 0.12em; font-size: 12px; }
 #mission-brief .row { display: flex; gap: 10px; flex-wrap: wrap; }
 
-#death, #scoreboard, #lock-hint {
+#death, #scoreboard {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   text-align: center; background: rgba(6,8,10,0.72); border: 1px solid rgba(255,255,255,0.12); padding: 28px 36px; min-width: 320px;
 }
@@ -3179,7 +3179,6 @@ input[type="range"] { width: 100%; accent-color: var(--gold); }
 #pause { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,0.45); pointer-events: auto; z-index: 9; }
 .pause-card { display: grid; gap: 10px; min-width: 280px; }
 .pause-card button { text-align: center; }
-#lock-hint { letter-spacing: 0.18em; z-index: 7; }
 
 @media (max-width: 980px) {
   #hud-top { grid-template-columns: 1fr; height: auto; padding: 8px 12px; gap: 6px; }
@@ -3270,7 +3269,7 @@ input[type="range"] { width: 100%; accent-color: var(--gold); }
 }
 .touch-device #touch-look {
   position: absolute;
-  inset: 0 0 0 40%;
+  inset: 0;
   z-index: 1;
   pointer-events: auto;
   touch-action: none;
